@@ -56,6 +56,30 @@ export function courseScheduledEnd(phaseIndex, currentPhaseEndAt) {
   return currentPhaseEndAt + restMs;
 }
 
+// 8コマそれぞれの始まりと終わりの時刻（画面の予定表用）。今のコマの終わる時刻から前後へ数える。
+// 済んだコマは今のコマの始まりから逆算するので、途中で一時停止していた場合は実際の時刻とずれる
+// （予定表の目安。コースの切り替え自体は catchUpCourse が endAt から決める）。
+export function courseTimeline(phaseIndex, currentPhaseEndAt) {
+  const MIN = 60 * 1000;
+  const cur = COURSE_PHASES[phaseIndex];
+  if (!cur) return [];
+  const starts = [];
+  let t = currentPhaseEndAt - cur.min * MIN;
+  for (let i = phaseIndex - 1; i >= 0; i -= 1) t -= COURSE_PHASES[i].min * MIN;
+  for (let i = 0; i < COURSE_PHASES.length; i += 1) {
+    starts.push(t);
+    t += COURSE_PHASES[i].min * MIN;
+  }
+  return COURSE_PHASES.map((p, i) => ({
+    type: p.type,
+    min: p.min,
+    n: coursePhaseOrdinal(i).n,
+    start: starts[i],
+    end: starts[i] + p.min * MIN,
+    state: i < phaseIndex ? 'done' : i === phaseIndex ? 'now' : 'next',
+  }));
+}
+
 // 休憩開始・休憩終了の10秒前からのカウントダウン音声文言。
 // 10秒の時だけ「休憩開始まで10秒前」／「休憩終了まで10秒前」、9秒以降は数字だけを読む
 // （phaseTypeは「今いるフェーズ」の種類＝study中のカウントダウンは休憩開始の予告、

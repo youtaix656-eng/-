@@ -104,3 +104,21 @@ test('hhmmOf：HH:MM形式で返す', () => {
   const d = new Date(2026, 0, 1, 9, 5, 0);
   assert.equal(hhmmOf(d.getTime()), '09:05');
 });
+
+test('courseTimeline: 8コマの時刻が今のコマの終わりから前後に並ぶ', async () => {
+  const { courseTimeline } = await import('../src/lib/pomoCourse.js');
+  const MIN = 60000;
+  const end = 1_000_000_000_000;
+  const tl = courseTimeline(2, end); // 勉強2/4 の途中
+  assert.equal(tl.length, 8);
+  assert.equal(tl[2].state, 'now');
+  assert.equal(tl[0].state, 'done');
+  assert.equal(tl[3].state, 'next');
+  assert.equal(tl[2].end, end);
+  assert.equal(tl[2].start, end - 25 * MIN);
+  assert.equal(tl[0].start, end - 55 * MIN);
+  assert.equal(tl[7].end, end + 65 * MIN);
+  assert.equal(tl[1].type, 'break');
+  assert.equal(tl[1].n, 1);
+  assert.deepEqual(courseTimeline(99, end), []);
+});

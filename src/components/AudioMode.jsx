@@ -69,7 +69,7 @@ import { setBreakResumePending, clearBreakResumePending, loadBreakResumePending 
 import { BODY_LOCATION_SETS } from '../data/bodyLocationMethod.js';
 import { useKeiketsuCards } from '../lib/keiketsuCardsLoader.js';
 import { resolveDailySubjectIndex, subjectAt, manualSubjectFor, pillPick, wrongCountBySubject } from '../lib/audioDailySubject.js';
-import { COURSE_PHASES, catchUpCourse, coursePhaseOrdinal, courseScheduledEnd } from '../lib/pomoCourse.js';
+import { COURSE_PHASES, catchUpCourse, coursePhaseOrdinal, courseScheduledEnd, courseTimeline, hhmmOf } from '../lib/pomoCourse.js';
 import { CONFUSING_PAIRS } from '../lib/confusingPairsChecklist.js';
 import { findIfThenScenario } from '../lib/ifThenScenarios.js';
 import { readingOrderHintFor } from '../lib/subjectReadingTemplates.js';
@@ -6544,8 +6544,11 @@ function PillCourseStatus({ course, playing, onStop }) {
   if (!ph) return null;
   const ord = coursePhaseOrdinal(course.phaseIndex);
   const left = Math.max(0, Math.ceil((course.endAt - Date.now()) / 1000));
-  const end = new Date(courseScheduledEnd(course.phaseIndex, course.endAt));
-  const hm = `${end.getHours()}:${String(end.getMinutes()).padStart(2, '0')}`;
+  const now = Date.now();
+  const hm = hhmmOf(courseScheduledEnd(course.phaseIndex, course.endAt));
+  const nowD = new Date(now);
+  const nowHms = `${hhmmOf(now)}:${String(nowD.getSeconds()).padStart(2, '0')}`;
+  const timeline = courseTimeline(course.phaseIndex, course.endAt);
   const isBreak = ph.type === 'break';
   const state = isBreak ? '☕ 休憩（無音）' : (playing ? '📖 勉強（再生中）' : '📖 勉強（一時停止中）');
   return (
@@ -6554,10 +6557,23 @@ function PillCourseStatus({ course, playing, onStop }) {
       <span className="pill-course-main" aria-hidden="true">
         {state} {ord.n}/{ord.total}・残り {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
       </span>
+      <span className="pill-course-clock">
+        <span>🕐 今 <b>{nowHms}</b></span>
+        <span>🏁 終了予定 <b>{hm}</b></span>
+      </span>
       <span className="pill-course-sub">
-        2時間コース{course.subject ? `（${course.subject}の誤答・△✕）` : ''}・終了予定 {hm}
+        2時間コース{course.subject ? `（${course.subject}の誤答・△✕）` : ''}
         {isBreak ? '・休憩が終わると続きから再生します' : ''}
       </span>
+      <ol className="pill-course-plan" aria-label="2時間コースの予定">
+        {timeline.map((t, i) => (
+          <li key={i} className={`${t.type} ${t.state}`} aria-current={t.state === 'now' ? 'step' : undefined}>
+            <span className="pcp-name">{t.type === 'break' ? '☕ 休憩' : '📖 勉強'}{t.n}・{t.min}分</span>
+            <span className="pcp-time">{hhmmOf(t.start)}〜{hhmmOf(t.end)}</span>
+            <span className="pcp-mark">{t.state === 'done' ? '済' : t.state === 'now' ? '▶ 今' : ''}</span>
+          </li>
+        ))}
+      </ol>
       <button type="button" className="btn ghost sm" onClick={onStop}>コースをやめる</button>
     </div>
   );
