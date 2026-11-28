@@ -32,7 +32,19 @@ restoreFromNative().catch(() => 0).then(() => {
 
 // Service Worker 登録（オフライン起動・ホーム画面追加・自動更新のため）
 // dev サーバーでは登録しない（HMR と競合するため）。
-if ('serviceWorker' in navigator && !import.meta.env.DEV) {
+// アプリ版（Android）では登録しない：画面の中身は APK に入っていて、更新は APK の入れ替えで行う。
+// Service Worker が古い版を抱えたり、更新の切り替えで画面を読み込み直したりする理由が無い。
+// 以前の版で登録されたものは外し、そのキャッシュも消す。
+const IS_NATIVE_APP = (() => {
+  try { return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); } catch (e) { return false; }
+})();
+if (IS_NATIVE_APP && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations?.()
+    .then((regs) => regs.forEach((r) => r.unregister()))
+    .catch(() => {});
+  try { window.caches?.keys().then((ks) => ks.filter((k) => k.startsWith('shinkyu-')).forEach((k) => window.caches.delete(k))).catch(() => {}); } catch (e) { /* noop */ }
+}
+if ('serviceWorker' in navigator && !import.meta.env.DEV && !IS_NATIVE_APP) {
   // 新しいバージョンが有効化されたら一度だけリロードして最新に切り替える。
   // （初回インストール時は controller が無いのでリロードしない）
   //

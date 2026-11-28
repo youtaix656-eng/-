@@ -123,9 +123,9 @@ export default function CloudBackup({ settings, updateSettings, onToast, importB
     <div className="card">
       {canNativeSaveFile() && (
         <p className="inline-note" style={{ marginBottom: 10, color: 'var(--warn)' }}>
-          ⚠️ アプリ版では、Googleのログイン画面がアプリの中では開けない場合があります
-          （Googleが、アプリに組み込まれた画面からのログインを制限しているため）。
-          端末を移すときは、上の「バックアップと復元」のファイルか、ブラウザ版のこの機能を使ってください。
+          ⚠️ アプリ版ではGoogleドライブ連携は使えません（Googleのログイン画面がアプリの外のブラウザで開いてしまい、
+          結果がアプリに戻らないため。Googleもアプリに組み込まれた画面からのログインを認めていません）。
+          端末を移すときは、上の「バックアップと復元」のファイルかQRを使ってください。ブラウザ版のこの機能は今までどおり使えます。
         </p>
       )}
       <p className="inline-note" style={{ marginBottom: 10 }}>

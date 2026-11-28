@@ -65,6 +65,14 @@ export function isSilentAuthError(e) {
 // スマホのブラウザは、ユーザーの直接操作（タップ）を伴わないログイン画面（ポップアップ）を
 // 自動で閉じてしまうことがあり、その場合はキャッシュ済みトークンが無い限りsilentモードの
 // 再ログインは失敗する（＝手動で一度「保存」または「復元」を押し直す必要がある）。
+function isNativeAppRuntime() {
+  try {
+    return !!(typeof window !== 'undefined' && window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  } catch (e) {
+    return false;
+  }
+}
+
 export function requestAccessToken(clientId, { silent = false } = {}) {
   return new Promise((resolve, reject) => {
     if (!clientId || !clientId.trim()) {
@@ -73,6 +81,13 @@ export function requestAccessToken(clientId, { silent = false } = {}) {
     }
     if (cachedToken && cachedToken.expiresAt > Date.now() + 30_000) {
       resolve(cachedToken.access_token);
+      return;
+    }
+    // アプリ版（Android の WebView）：Googleのログイン画面は別の窓で開くが、WebView では
+    // その窓がアプリの外のブラウザへ飛んでしまい、結果がアプリに戻ってこない（2分待って失敗していた）。
+    // Googleもアプリに組み込まれた画面からのログインを認めていないので、すぐに理由を返す。
+    if (isNativeAppRuntime()) {
+      reject(new Error('アプリ版ではGoogleドライブ連携は使えません。ファイルのバックアップかQRで移してください（ブラウザ版では使えます）'));
       return;
     }
     let settled = false;

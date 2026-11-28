@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { importFile, exportCsv, exportJson, dedupeAgainst } from '../lib/importer.js';
-import { canNativeSaveFile } from '../lib/nativeBridge.js';
+import { canNativeSaveFile, isNativeApp, nativeRequestNotifyPermission } from '../lib/nativeBridge.js';
 import { flushNow } from '../lib/storage.js';
 import { loadVoices, speak, cancelSpeech, isSpeechSupported, nativeTts } from '../lib/speech.js';
 import {
@@ -296,6 +296,13 @@ export default function Settings({ store, onToast, onOpenOcr, importText, onCons
               const on = e.target.checked;
               updateSettings({ reminder: { time: '07:00', ...(settings.reminder || {}), enabled: on } });
               if (!on) return;
+              // アプリ版：端末の通知の許可を求める（WebView には Notification API が無い）
+              if (isNativeApp()) {
+                nativeRequestNotifyPermission().then((r) => {
+                  if (r && !r.granted) onToast('通知は許可されませんでした。時刻を過ぎて開いた時に、画面のお知らせと声で伝えます');
+                });
+                return;
+              }
               // 端末の通知が出せない時は黙らない（アプリ内のお知らせと読み上げは出る）
               if (typeof Notification === 'undefined') {
                 onToast('この端末・アプリでは端末の通知が使えません。時刻を過ぎて開いた時に、画面のお知らせと声で伝えます');
@@ -334,10 +341,15 @@ export default function Settings({ store, onToast, onOpenOcr, importText, onCons
           <input
             type="checkbox"
             checked={!!(settings.shiftReminder && settings.shiftReminder.enabled)}
-            onChange={(e) => updateSettings({
-              // 画面に出している08:00も一緒に残す（以前は時刻を一度触らないと保存されず、一度も知らせなかった）
-              shiftReminder: { afterTime: '08:00', ...(settings.shiftReminder || {}), enabled: e.target.checked },
-            })}
+            onChange={(e) => {
+              const on = e.target.checked;
+              updateSettings({
+                // 画面に出している08:00も一緒に残す（以前は時刻を一度触らないと保存されず、一度も知らせなかった）
+                shiftReminder: { afterTime: '08:00', ...(settings.shiftReminder || {}), enabled: on },
+              });
+              // アプリ版は端末の通知でも知らせるので、許可を求める
+              if (on && isNativeApp()) nativeRequestNotifyPermission();
+            }}
           />
           <span>
             夜勤・交代勤務の勤務明けリマインド

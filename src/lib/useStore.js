@@ -40,6 +40,7 @@ const subjectDataModules = () =>
   ]);
 import DEFAULT_EXAM_CONTENT from '../data/examContentScaffold.js';
 import { DEFAULT_MNEMONICS, DEFAULT_MNEMONICS_VERSION, LEGACY_MNEMONIC_KEYS_V1 } from '../data/defaultMnemonics.js';
+import { isNativeApp } from './nativeBridge.js';
 
 function newNoteId() {
   return `sn-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e4)}`;
@@ -560,6 +561,12 @@ export function useStore() {
     if (cloudSyncBusy.current) return { skipped: true, reason: 'busy' };
     const clientId = settings.googleDriveClientId;
     if (!clientId) return { skipped: true, reason: 'no-client-id' };
+    // アプリ版ではGoogleのログインが使えない（googleDrive.js）。自動同期は黙って何もしない
+    // （「再ログインが必要」の案内を出し続けないため）。手動の時は理由を返す。
+    if (isNativeApp()) {
+      if (silent) return { skipped: true, reason: 'native-app' };
+      throw new Error('アプリ版ではGoogleドライブ連携は使えません。ファイルのバックアップかQRで移してください');
+    }
     // サイレント再ログインが一度失敗したら、直すまで自動トリガーはポップアップを
     // 出さずに黙って諦める（起動のたび・タブ復帰のたびにログイン画面が出る不具合の修正）。
     // 手動操作（今すぐ同期・保存・復元・ログインし直す）はsilent=falseなのでここを通らない。

@@ -64,5 +64,12 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 振動（音声学習の振動ティック・ポモドーロ）。WebView の navigator.vibrate はこの許可が無いと何もしない -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- QRの読み取り（端末の移行）・OCRの撮影。宣言が無いと WebView のカメラの求めが必ず断られていた -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- 天気の「現在地」。宣言が無いと WebView の位置情報の求めが必ず断られていた -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>

@@ -5,5 +5,10 @@
   "bundledWebRuntime": false,
   "android": {
     "allowMixedContent": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK"
+    }
   }
 }

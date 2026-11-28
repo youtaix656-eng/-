@@ -11,6 +11,7 @@ import { loadAudioReviewLog, audioReviewCountSince } from '../lib/audioReviewLog
 import { loadLaterLookup, laterLookupCountSince } from '../lib/laterLookup.js';
 import { loadRephraseLog, rephraseCountSince } from '../lib/rephraseLog.js';
 import { isSpeechSupported, speak, cancelSpeech } from '../lib/speech.js';
+import { printHtmlDocument } from '../lib/printHtml.js';
 
 function formatWeekLabel(weekKeyStr) {
   const start = new Date(Number(weekKeyStr));
@@ -22,7 +23,7 @@ function formatWeekLabel(weekKeyStr) {
 // 週次の弱点ジャーナル：直近7日間の解答から自動で週報を作り、来週の方針を一言書き込める。
 //   3分の2バッファ術のマネージャービューと同じく「うまくいかなかったのは実行役ではなく
 //   計画の立て方」という前向きな前提でまとめる（自己否定を招く表現は使わない）。
-export default function WeeklyJournal({ store, onNavigate }) {
+export default function WeeklyJournal({ store, onNavigate, onToast }) {
   const { history, questions, links, reviewZeroLog } = store;
   const [missTypes, setMissTypes] = useState({});
   const [roundLog, setRoundLog] = useState([]);
@@ -166,11 +167,10 @@ export default function WeeklyJournal({ store, onNavigate }) {
       ${notesHtml || '<p>まだ記録がありません。</p>'}
       <script>window.onload=function(){setTimeout(function(){window.print();},300);}</script>
       </body></html>`;
-    const w = window.open('', '_blank');
-    if (!w) return;
-    w.document.open();
-    w.document.write(html);
-    w.document.close();
+    printHtmlDocument(html, { title: '週次の弱点ジャーナル' }).then((r) => {
+      // 以前は開けない時に黙っていた
+      if (!r.ok) onToast?.(r.error);
+    });
   };
 
   return (

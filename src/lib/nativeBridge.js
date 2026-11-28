@@ -174,3 +174,57 @@ export async function openNativeBatterySettings() {
   if (!p || typeof p.openBatterySettings !== 'function') return false;
   try { await p.openBatterySettings({}); return true; } catch (e) { return false; }
 }
+
+// ── お知らせ（毎日のリマインド・勤務明けリマインド）──
+// WebView には Notification API が無いので、アプリ版は端末の通知で出す。
+// id を分けるのは、リマインドと勤務明けが同じ通知を上書きし合わないようにするため。
+export function nativeNotify({ title, body, id } = {}) {
+  const p = plugin();
+  if (!p || typeof p.notify !== 'function') return false;
+  try {
+    Promise.resolve(p.notify({ title: title || '鍼灸国試対策', body: body || '', id: id || 4301 })).catch(() => {});
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// 通知の許可を求める（アプリ版）。{granted} を返す。プラグインが無ければ null。
+export async function nativeRequestNotifyPermission() {
+  const p = plugin();
+  if (!p || typeof p.requestNotifyPermission !== 'function') return null;
+  try {
+    const r = await p.requestNotifyPermission();
+    return { granted: !!(r && r.granted) };
+  } catch (e) {
+    return { granted: false };
+  }
+}
+
+// ── 印刷（PDFとして保存を含む）──
+function printPlugin() {
+  try {
+    if (typeof window === 'undefined') return null;
+    const cap = window.Capacitor;
+    if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return null;
+    return cap.Plugins?.NativePrint || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+export function canNativePrint() {
+  const p = printPlugin();
+  return !!(p && typeof p.print === 'function');
+}
+
+export async function nativePrintHtml(html, title) {
+  const p = printPlugin();
+  if (!p || typeof p.print !== 'function') return { ok: false, error: 'この端末では印刷できません' };
+  try {
+    await p.print({ html, title: title || '鍼灸国試対策' });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || '印刷の画面を開けませんでした' };
+  }
+}

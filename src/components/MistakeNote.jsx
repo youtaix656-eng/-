@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { downloadFile } from '../lib/download.js';
 import { normalize, isLeech, LEECH_THRESHOLD } from '../lib/srs.js';
+import { printHtmlDocument } from '../lib/printHtml.js';
 
 // 間違いノートの自動生成
 // 間違えた問題（＝△✕を含む復習対象）＋自分メモをまとめ、テキスト/PDF(印刷)で出力。
@@ -95,14 +96,9 @@ export default function MistakeNote({ store, onToast }) {
       ${rows}
       <script>window.onload=function(){setTimeout(function(){window.print();},300);}</script>
       </body></html>`;
-    const w = window.open('', '_blank');
-    if (!w) {
-      onToast?.('ポップアップがブロックされました。ブラウザの設定をご確認ください。');
-      return;
-    }
-    w.document.open();
-    w.document.write(html);
-    w.document.close();
+    printHtmlDocument(html, { title: '間違いノート' }).then((r) => {
+      if (!r.ok) onToast?.(r.error);
+    });
   };
 
   return (

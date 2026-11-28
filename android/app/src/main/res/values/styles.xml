@@ -13,6 +13,8 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <!-- アプリの画面は黒地。古い WebView で上下の余白に見える地の色も黒にそろえる -->
+        <item name="android:windowBackground">@android:color/black</item>
     </style>
 
 

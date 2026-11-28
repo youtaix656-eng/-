@@ -133,6 +133,60 @@ class BackgroundAudioPlugin : Plugin() {
         call.resolve()
     }
 
+    // 通知の許可を求める（毎日のリマインドなど。WebView には Notification API が無いため）
+    @PluginMethod
+    fun requestNotifyPermission(call: PluginCall) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissionForAlias("notifications", call, "notifyPermResult")
+            return
+        }
+        call.resolve(JSObject().put("granted", true))
+    }
+
+    @PermissionCallback
+    private fun notifyPermResult(call: PluginCall) {
+        val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        call.resolve(JSObject().put("granted", granted))
+    }
+
+    // リマインドなどのお知らせ（音声学習の「聞き終えました」とは別の通知として出す）
+    @PluginMethod
+    fun notify(call: PluginCall) {
+        val title = call.getString("title") ?: "鍼灸国試対策"
+        val body = call.getString("body") ?: ""
+        val id = call.getInt("id") ?: 4301
+        try {
+            val nm = context.getSystemService(android.app.NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                nm.getNotificationChannel(INFO_CHANNEL) == null) {
+                nm.createNotificationChannel(android.app.NotificationChannel(
+                    INFO_CHANNEL, "お知らせ（リマインド）", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+            }
+            val open = Intent(context, MainActivity::class.java)
+            open.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            val pflags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            else android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            val n = androidx.core.app.NotificationCompat.Builder(context, INFO_CHANNEL)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(body))
+                .setSmallIcon(R.drawable.ic_stat_play)
+                .setAutoCancel(true)
+                .setContentIntent(android.app.PendingIntent.getActivity(context, 12, open, pflags))
+                .build()
+            nm.notify(id, n)
+            call.resolve()
+        } catch (e: Exception) {
+            call.reject("通知を出せませんでした")
+        }
+    }
+
     // 束を聞き終えた等を、ふつうの通知で1回知らせる（WebView には Notification API が無いため）
     @PluginMethod
     fun notifyDone(call: PluginCall) {
@@ -209,6 +263,7 @@ class BackgroundAudioPlugin : Plugin() {
 
     companion object {
         const val DONE_CHANNEL = "shinkyu_audio_done"
+        const val INFO_CHANNEL = "shinkyu_info"
     }
 
     @PluginMethod

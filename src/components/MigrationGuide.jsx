@@ -3,6 +3,7 @@ import { exportAll, loadResumeState } from '../lib/storage.js';
 import { buildSyncPayload, encodeSync } from '../lib/sync.js';
 import { recommendMigrationMethod, MIGRATION_METHODS } from '../lib/migrationAdvice.js';
 import { checkDeviceCapabilities } from '../lib/deviceCapabilities.js';
+import { canNativeSaveFile } from '../lib/nativeBridge.js';
 import FileBackupCard from './FileBackupCard.jsx';
 import SyncQR from './SyncQR.jsx';
 import SyncScan from './SyncScan.jsx';
@@ -22,8 +23,9 @@ function fmtBytes(n) {
 export default function MigrationGuide({ store, onToast }) {
   const { srs, history, memos, links, examResults, settings, bookmarks, session, updateSettings, markBackedUp, importBackup } = store;
   const [sizes, setSizes] = useState({ syncPayloadBytes: null, fullBackupBytes: null });
-  const hasShareApi = typeof navigator !== 'undefined' && !!navigator.share;
-  const capabilities = useMemo(() => checkDeviceCapabilities(), []);
+  // アプリ版は WebView に navigator.share が無いが、端末の共有画面（BackupFilePlugin.kt）で共有できる
+  const hasShareApi = (typeof navigator !== 'undefined' && !!navigator.share) || canNativeSaveFile();
+  const capabilities = useMemo(() => ({ ...checkDeviceCapabilities(), shareApi: hasShareApi }), [hasShareApi]);
 
   useEffect(() => {
     let alive = true;

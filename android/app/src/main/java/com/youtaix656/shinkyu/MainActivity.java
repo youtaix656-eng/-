@@ -19,6 +19,8 @@ public class MainActivity extends BridgeActivity {
         // 音声認識（WebView には SpeechRecognition が無いため、Android 本体の SpeechRecognizer を使う）
         registerPlugin(NativeSttPlugin.class);
         registerPlugin(NativePrefsPlugin.class);
+        // 印刷（WebView では window.open／window.print が使えないため）
+        registerPlugin(NativePrintPlugin.class);
         super.onCreate(savedInstanceState);
 
         // 音量ボタンで「メディアの音量」（読み上げの音量）を変えられるようにする

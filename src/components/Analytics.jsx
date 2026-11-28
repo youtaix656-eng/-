@@ -15,6 +15,7 @@ import { scopeCoverage } from '../data/examScope.js';
 import { isInReview, MATURE_INTERVAL } from '../lib/srs.js';
 import { computeBadges } from '../lib/gamify.js';
 import { buildProgressSummary, buildProgressReportHtml } from '../lib/progressReport.js';
+import { printHtmlDocument } from '../lib/printHtml.js';
 import { hourlyPerformance } from '../lib/timeOfDay.js';
 import { maruStatusList, maruSubjectBreakdown } from '../lib/maruPool.js';
 import { loadAudioReviewLog, audioReviewCountSince } from '../lib/audioReviewLog.js';
@@ -36,14 +37,9 @@ export default function Analytics({ store, onNavigate, onToast }) {
   const printProgressReport = () => {
     const summary = buildProgressSummary({ history, questions, srs, examResults });
     const html = buildProgressReportHtml(summary);
-    const w = window.open('', '_blank');
-    if (!w) {
-      onToast?.('ポップアップがブロックされました。ブラウザの設定をご確認ください。');
-      return;
-    }
-    w.document.open();
-    w.document.write(html);
-    w.document.close();
+    printHtmlDocument(html, { title: '学習進捗レポート' }).then((r) => {
+      if (!r.ok) onToast?.(r.error);
+    });
   };
 
   const overall = overallStats(history);

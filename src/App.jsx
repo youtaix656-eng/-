@@ -29,6 +29,7 @@ import { dueAlarms, markFired, snoozeAlarm, SNOOZE_MIN } from './lib/alarm.js';
 const AuthGate = lazy(() => import('./components/AuthGate.jsx'));
 const Pomodoro = lazy(() => import('./components/Pomodoro.jsx'));
 import HistoryPanel from './components/HistoryPanel.jsx';
+import { nativeNotify } from './lib/nativeBridge.js';
 // それ以外の画面は初回訪問時だけ読み込む（コード分割）。1.6MBの単一バンドルを分割し、
 // ホーム/カレンダー/一問一答/復習/音声/模試だけで開いた時の初期表示を軽くする。
 const Session = lazy(() => import('./components/Session.jsx'));
@@ -79,6 +80,16 @@ const AlarmRinger = lazy(() => import('./components/AlarmRinger.jsx'));
 const CognitiveStyleGuide = lazy(() => import('./components/CognitiveStyleGuide.jsx'));
 const CognitiveTraining = lazy(() => import('./components/CognitiveTraining.jsx'));
 const G100Guide = lazy(() => import('./components/G100Guide.jsx'));
+
+// 端末の通知（リマインド）。アプリ版は WebView に Notification API が無いので端末の通知で出す。
+function systemNotify(title, body, id) {
+  if (nativeNotify({ title, body, id })) return;
+  try {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification(title, { body });
+    }
+  } catch (e) { /* noop */ }
+}
 
 function ViewLoading() {
   return (
@@ -376,6 +387,10 @@ export default function App() {
       const first = due[0];
       store.updateSettings({ alarms: alarms.map((a) => (a.id === first.id ? markFired(a, now) : a)) });
       setRingingAlarm(first);
+      // 裏に回っている時は画面の鳴動が見えないので、端末の通知でも知らせる（アプリ版は端末の通知）
+      if (typeof document !== 'undefined' && document.hidden) {
+        systemNotify('⏰ アラーム', `${first.time || ''} ${first.label || ''}`.trim() || 'アラームの時刻です', 4303);
+      }
     };
     check();
     const t = setInterval(check, 1000);
@@ -533,13 +548,7 @@ export default function App() {
         daysSinceLastAudioReview(audioReviewLog)
         // 勤務明けの一言は、下の勤務明けリマインドが別に知らせる（ここで重ねると2回出る）
       );
-      try {
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          new Notification('ハリオ先生', { body });
-        }
-      } catch (e) {
-        /* noop */
-      }
+      systemNotify('ハリオ先生', body, 4301);
       showToast(`🩹 ハリオ先生：${body}`);
       // アプリを開いていれば声で伝える（喋る）
       try {
@@ -569,11 +578,7 @@ export default function App() {
       if (!key || sr.lastNotified === key) return;
       const body = 'ハリオだ。勤務明けだな、お疲れさま。無理せず耳だけで短く復習しよう。' +
         ((st.dueReviewQuestions || []).length ? `今日の復習は${st.dueReviewQuestions.length}問あるぞ。` : '');
-      try {
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          new Notification('ハリオ先生', { body });
-        }
-      } catch (e) { /* noop */ }
+      systemNotify('ハリオ先生', body, 4302);
       showToast(`🌙 ${body}`);
       st.updateSettings({ shiftReminder: { ...sr, lastNotified: key } });
     };
@@ -864,7 +869,7 @@ export default function App() {
       case 'analytics':
         return <Analytics store={store} onNavigate={setView} onToast={showToast} />;
       case 'journal':
-        return <WeeklyJournal store={store} onNavigate={setView} />;
+        return <WeeklyJournal store={store} onNavigate={setView} onToast={showToast} />;
       case 'explain':
         return <ExplainNotes store={store} onNavigate={setView} />;
       case 'unread':

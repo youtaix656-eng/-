@@ -4,6 +4,7 @@ import {
   ALARM_MAX, WEEKDAY_LABELS, makeAlarm, nextRingAt, untilText, repeatText, sortAlarms, normalizeDays,
 } from '../lib/alarm.js';
 import { ALARM_SOUNDS, alarmSoundName, playAlarmSound, primeAlarmAudio } from '../lib/alarmSounds.js';
+import { isNativeApp, nativeRequestNotifyPermission } from '../lib/nativeBridge.js';
 
 // 時計（アナログ＋デジタル）とアラーム（2026-11-15追加・ユーザー指定）。
 // 黒い文字盤に1〜12の数字、白い針（芯は黒）。1秒ごとに進む（刻む音は出さない）。
@@ -136,6 +137,8 @@ export default function Clock({ store, onToast }) {
     saveAlarms(next);
     setDraft(null);
     onToast?.(`⏰ ${made.time} のアラームを保存しました（${untilText(nextRingAt(made) - Date.now())}）`);
+    // アプリ版：裏に回っている時に鳴った時は端末の通知でも知らせるので、許可を求めておく
+    if (isNativeApp()) nativeRequestNotifyPermission();
   };
 
   const removeDraft = () => {
