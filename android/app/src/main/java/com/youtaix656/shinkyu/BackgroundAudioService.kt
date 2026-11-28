@@ -223,7 +223,9 @@ class BackgroundAudioService : Service() {
             ACTION_START -> {
                 running = true
                 acquireWakeLock()
-                requestFocus()
+                // ポモドーロだけが使う時（playing=false）は音の出口を取らない
+                // （取ると、本人がほかのアプリで流している音楽が止まる）
+                if (playing) requestFocus()
                 registerNoisy()
                 updateMediaSession(title, body)
             }

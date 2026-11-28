@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { loadActivePomoSong } from '../lib/storage.js';
 import { createYoutubePlayer } from '../lib/pomoYoutube.js';
 import { setPomoRunning } from '../lib/runtimeFlags.js';
+import { nativeKeepAliveSet, nativeKeepAliveClear } from '../lib/nativeBridge.js';
 import { bellRing, beep } from '../lib/sound.js';
 import * as audioEngine from '../lib/audioEngine.js';
 import { isSpeechSupported, speak, cancelSpeech, resumeSpeech } from '../lib/speech.js';
@@ -200,6 +201,18 @@ export default function Pomodoro({ store, onToast }) {
     setPomoRunning(running);
     return () => setPomoRunning(false);
   }, [running]);
+
+  // アプリ版：動いている間は端末のフォアグラウンドサービスを使い、裏に回っても止められにくくする
+  // （WebView は裏に回ると JS のタイマーを止めるので、時間になっても休憩・終了の処理が走らなかった）。
+  // ブラウザ版では何もしない。
+  useEffect(() => {
+    if (!running) { nativeKeepAliveClear('pomo'); return undefined; }
+    const ph = coursePhaseIndex != null ? COURSE_PHASES[coursePhaseIndex] : null;
+    const what = ph ? (ph.type === 'break' ? '休憩中' : '勉強中') : 'タイマー実行中';
+    nativeKeepAliveSet('pomo', { title: 'ポモドーロ', body: `${what}・${hhmmOf(endAt)}まで` });
+    return undefined;
+  }, [running, endAt, coursePhaseIndex]);
+  useEffect(() => () => nativeKeepAliveClear('pomo'), []);
 
   const displayRemaining = running ? Math.max(0, Math.ceil((endAt - Date.now()) / 1000)) : remaining;
   void tick; // tickはこのレンダーを起こすためだけに参照する

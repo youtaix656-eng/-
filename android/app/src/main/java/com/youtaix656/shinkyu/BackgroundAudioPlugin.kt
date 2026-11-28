@@ -105,6 +105,7 @@ class BackgroundAudioPlugin : Plugin() {
         intent.action = BackgroundAudioService.ACTION_START
         intent.putExtra(BackgroundAudioService.EXTRA_TITLE, title)
         intent.putExtra(BackgroundAudioService.EXTRA_BODY, body)
+        call.getBoolean("playing")?.let { intent.putExtra(BackgroundAudioService.EXTRA_PLAYING, it) }
         try {
             if (BackgroundAudioService.running) context.startService(intent)
             else ContextCompat.startForegroundService(context, intent)

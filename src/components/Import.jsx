@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { canNativeSaveFile } from '../lib/nativeBridge.js';
 
 // 問題の取り込みハブ
 // ファイル(CSV/JSON) / 文章の貼り付け / 写真・PDF の入口をまとめる。
@@ -11,9 +12,16 @@ export default function Import({ onSendToImport, onOpenOcr, onOpenParse, onOpenN
   const handleFile = async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    const t = await f.text();
-    onSendToImport(t);
+    let t = '';
+    try {
+      t = await f.text();
+    } catch (err) {
+      onToast?.('ファイルを読めませんでした。別の場所に保存し直すか、中身を貼り付けてください');
+      e.target.value = '';
+      return;
+    }
     e.target.value = '';
+    onSendToImport(t);
   };
 
   const submitPaste = () => {
@@ -39,7 +47,8 @@ export default function Import({ onSendToImport, onOpenOcr, onOpenParse, onOpenN
       <input
         ref={fileRef}
         type="file"
-        accept=".csv,.json,text/csv,application/json"
+        // アプリ版では種類で絞らない（LINE・ドライブ経由の .json は別の種類として届き、灰色で選べないことがある）
+        accept={canNativeSaveFile() ? undefined : '.csv,.json,.txt,text/csv,application/json,text/plain'}
         onChange={handleFile}
         style={{ display: 'none' }}
       />

@@ -40,10 +40,14 @@ class NativePrintPlugin : Plugin() {
         act.runOnUiThread {
             try {
                 val wv = WebView(act)
+                // onPageFinished は端末によって2回来ることがある（印刷の画面が2つ開かないように1回だけ）
+                var done = false
                 // 印刷用の HTML に含まれる自動 window.print() の script は動かさない
                 wv.settings.javaScriptEnabled = false
                 wv.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, url: String?) {
+                        if (done) return
+                        done = true
                         try {
                             val pm = act.getSystemService(Context.PRINT_SERVICE) as PrintManager
                             val adapter = view.createPrintDocumentAdapter(jobName)

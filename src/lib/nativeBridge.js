@@ -35,19 +35,61 @@ export function isNativeApp() {
   return plugin() != null;
 }
 
-export function nativeAudioStart({ title, body } = {}) {
-  const p = plugin();
-  if (!p) return;
+// フォアグラウンドサービス（端末にアプリを止められにくくする）を使う持ち主。
+// 音声学習（'audio'）とポモドーロ（'pomo'）が同じサービスを共用するので、
+// 片方が終わっただけでサービスごと止めない（止めると、もう片方が裏で止まる）。
+const keepOwners = new Map(); // owner -> { title, body }
+
+function startWith(p, { title, body, playing }) {
   try {
-    p.start({ title: title || '鍼灸国試対策', body: body || '音声学習を再生中' });
+    const opt = { title: title || '鍼灸国試対策', body: body || '' };
+    if (playing === false) opt.playing = false; // 音の出口（オーディオフォーカス）を取らない
+    p.start(opt);
   } catch (e) {
     /* noop */
   }
 }
 
+// 'audio' 以外の持ち主（ポモドーロ）が、裏でも動き続けたい間だけ呼ぶ。
+export function nativeKeepAliveSet(owner, { title, body } = {}) {
+  const p = plugin();
+  if (!p) return;
+  const had = keepOwners.has(owner);
+  keepOwners.set(owner, { title, body });
+  // 音声学習が鳴っている間は、通知の見出しは音声学習のままにする
+  if (keepOwners.has('audio') && owner !== 'audio') return;
+  if (!had) startWith(p, { title, body, playing: false });
+  else {
+    try { p.update({ title: title || '鍼灸国試対策', body: body || '', playing: false }); } catch (e) { /* noop */ }
+  }
+}
+
+export function nativeKeepAliveClear(owner) {
+  const p = plugin();
+  if (!p) return;
+  if (!keepOwners.delete(owner)) return;
+  if (keepOwners.size === 0) {
+    try { p.stop(); } catch (e) { /* noop */ }
+    return;
+  }
+  // まだ使っている持ち主がいれば、サービスは残してその見出しに戻す
+  if (!keepOwners.has('audio')) {
+    const rest = keepOwners.values().next().value;
+    try { p.update({ title: rest.title || '鍼灸国試対策', body: rest.body || '', playing: false }); } catch (e) { /* noop */ }
+  }
+}
+
+export function nativeAudioStart({ title, body } = {}) {
+  const p = plugin();
+  if (!p) return;
+  keepOwners.set('audio', { title, body });
+  startWith(p, { title: title || '鍼灸国試対策', body: body || '音声学習を再生中' });
+}
+
 export function nativeAudioUpdate({ title, body, playing } = {}) {
   const p = plugin();
   if (!p) return;
+  if (keepOwners.size > 0 && !keepOwners.has('audio')) return; // 音声学習が使っていない時は書き換えない
   try {
     p.update({ title: title || '鍼灸国試対策', body: body || '', playing: playing !== false });
   } catch (e) {
@@ -58,11 +100,12 @@ export function nativeAudioUpdate({ title, body, playing } = {}) {
 export function nativeAudioStop() {
   const p = plugin();
   if (!p) return;
-  try {
-    p.stop();
-  } catch (e) {
-    /* noop */
+  if (keepOwners.size === 0 || (keepOwners.size === 1 && keepOwners.has('audio'))) {
+    keepOwners.delete('audio');
+    try { p.stop(); } catch (e) { /* noop */ }
+    return;
   }
+  nativeKeepAliveClear('audio');
 }
 
 // 画面を消さないようにする（アプリ版）。WebView の navigator.wakeLock は使えない端末があるので、
