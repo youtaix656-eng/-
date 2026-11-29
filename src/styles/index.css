@@ -4137,6 +4137,9 @@ code.block {
 .player .player-speed-row { justify-content: center; align-items: center; margin: 6px 0 0; gap: 4px; }
 .player .player-speed-row .chip { padding: 4px 9px; font-size: 13px; min-height: 30px; }
 .player .player-speed-label { font-size: 12px; opacity: 0.8; margin-right: 2px; }
+.player .player-read-row { justify-content: center; align-items: center; margin: 6px 0 0; gap: 4px; }
+.player .player-read-row .chip { padding: 4px 10px; font-size: 13px; min-height: 30px; }
+.player .player-read-row .player-speed-label { min-width: 3.2em; text-align: right; }
 
 /* 録音学習の型（RecStudyCard.jsx） */
 .rec-safety { border: 1px solid var(--warn, #b06a00); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; }

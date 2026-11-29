@@ -936,7 +936,17 @@ export default function AudioMode({
   const [readHint, setReadHint] = useState(false); // #5 ヒント
   const [reverse, setReverse] = useState(false); // #6 逆向き
   const [readSide, setReadSide] = useState('both'); // 読み上げる面: both | front | back
-  const [readChoices, setReadChoices] = useState(false); // 表で選択肢（4択）も読む
+  // 表で選択肢（四択）も読む。プレーヤーの「選択肢：読む／読まない」で切り替え、次に開いた時も覚えておく
+  const [readChoices, setReadChoicesRaw] = useState(() => settings.audioReadChoices === true);
+  const setReadChoices = (v) => {
+    setReadChoicesRaw((prev) => {
+      const next = typeof v === 'function' ? v(prev) : v;
+      if (next !== prev) updateSettings({ audioReadChoices: next });
+      return next;
+    });
+  };
+  // 解説を声で読むか（既定は読む。読まない時は正解だけ読んで次へ。画面の解説はそのまま出す）
+  const readExplanation = settings.audioReadExplanation !== false;
   const [firstLetterOnly, setFirstLetterOnly] = useState(false); // #3 頭文字法（選択肢の頭文字だけ読む）
   const [storyPauseOn, setStoryPauseOn] = useState(false); // #4 ストーリー法（場面転換の間を長めに）
   // #7〜#13：科目ごとの決まった読み上げ順（型）を、科目を選んだ時に一度だけ案内する
@@ -1107,7 +1117,8 @@ export default function AudioMode({
   // ○×で答えが✕の時は「誤りの文です。正しくは〜」と、正しい内容まで言う（解説を正しい内容として読む）
   const oxWrongLead = (q) => {
     if (!rec.oxCorrect || q.type !== 'ox' || q.answer !== 1) return '';
-    const ex = q.explanation ? emphasizeForSpeech(q.explanation, effectiveTags(q, links)) : '';
+    const ex = q.explanation && readExplanation ? emphasizeForSpeech(q.explanation, effectiveTags(q, links)) : '';
+    if (!readExplanation) return '誤りの文です。';
     return ex ? `誤りの文です。正しくは、${explanationLabel(q)}${ex}` : '誤りの文です。正しい内容は画面の解説で確かめましょう。';
   };
   const answerText = (q) => {
@@ -1116,7 +1127,7 @@ export default function AudioMode({
     const label = q.type === 'ox' ? '正解は、' : `正解は、${q.answer + 1}番、`;
     let t = correct != null && correct !== '' ? `${label}${correct}。` : '';
     if (oxWrongLead(q)) return `${t}${oxWrongLead(q)}`;
-    if (q.explanation) t += ` 解説。${explanationLabel(q)}${emphasizeForSpeech(q.explanation, [...effectiveTags(q, links), correct || ''])}`;
+    if (q.explanation && readExplanation) t += ` 解説。${explanationLabel(q)}${emphasizeForSpeech(q.explanation, [...effectiveTags(q, links), correct || ''])}`;
     return t;
   };
   const answerTextFor = (q, choices, answerIdx) => {
@@ -1124,7 +1135,7 @@ export default function AudioMode({
     const label = q.type === 'ox' ? '正解は、' : `正解は、${answerIdx + 1}番、`;
     let t = `${label}${correct}。`;
     if (oxWrongLead(q)) return `${t}${oxWrongLead(q)}`;
-    if (q.explanation) t += ` 解説。${explanationLabel(q)}${emphasizeForSpeech(q.explanation, [...effectiveTags(q, links), correct || ''])}`;
+    if (q.explanation && readExplanation) t += ` 解説。${explanationLabel(q)}${emphasizeForSpeech(q.explanation, [...effectiveTags(q, links), correct || ''])}`;
     return t;
   };
   const shortStem = (q) => {
@@ -1655,7 +1666,7 @@ export default function AudioMode({
       const label = sq.type === 'ox' ? '正解は、' : `正解は、${sq.answer + 1}番、`;
       let t = correct != null && correct !== '' ? `${label}${correct}。` : answerText(sq);
       if (needsFigureWarning(sq)) t = `注意。この問題は図が必要です。${t}`;
-      const firstSentence = sq.explanation ? sq.explanation.split('。')[0] : '';
+      const firstSentence = sq.explanation && readExplanation ? sq.explanation.split('。')[0] : '';
       if (firstSentence) t += ` ${firstSentence}。`;
       steps.push({ phase: A, say: t });
       steps.push({ waitNextGap: true });
@@ -1698,7 +1709,7 @@ export default function AudioMode({
     const back = [];
     // 対策案29：まだ解いたことの無い問題は、問題文だけでなく解答・解説もゆっくり読む
     const slowNew = newSlowdownOn && !answeredIds.has(q.id) ? Math.min(1, rate) : undefined;
-    back.push({ phase: A, say: scFront ? answerTextFor(q, scFront.choices, scFront.answerIdx) : answerText(q), rate: slowNew });
+    back.push({ phase: A, say: (scFront ? answerTextFor(q, scFront.choices, scFront.answerIdx) : answerText(q)) || '答えは画面でご確認ください。', rate: slowNew });
     // 一問一答は答えを2回（数字が入る答えは3回）。記憶定着モードは自分で「もう一度」を読むので重ねない
     {
       const sa = q.type !== 'ox' ? shortAnswer(q) : '';
@@ -1917,7 +1928,7 @@ export default function AudioMode({
   // 再生計画（steps＝読み上げ手順, display＝画面表示用にそのままの item）
   const builtPlan = useMemo(
     () => plan.map((item, i) => ({ steps: withRepeat(buildSteps(item, i > 0 ? plan[i - 1] : null), item), display: item })),
-    [plan, readSubject, readHint, reverse, readSide, readChoices, recallMode, skipQuestionText, shuffleChoicesOn, kwMeta, links, settings.pronunciationFixes, outputModeOn, keywordEmphasisOn, newSlowdownOn, answeredIds, rate, settings.audioRec, voices, settings.voiceURI, settings.speechPitch, firstLetterOnly, storyPauseOn, whyOnAnswerOn, ifThenOn, voiceAnswerOn, pureRecallOn, adaptiveGapOn, keiketsuRecallOn, gap, settings.audioSpeech, readingDict, mindmapData, st, homophoneInfo, settings.audioFastAnswerSlow, settings.audioFastSentencePause, readTimes] // eslint-disable-line react-hooks/exhaustive-deps
+    [plan, readSubject, readHint, reverse, readSide, readChoices, recallMode, skipQuestionText, shuffleChoicesOn, kwMeta, links, settings.pronunciationFixes, outputModeOn, keywordEmphasisOn, newSlowdownOn, answeredIds, rate, settings.audioRec, voices, settings.voiceURI, settings.speechPitch, firstLetterOnly, storyPauseOn, whyOnAnswerOn, ifThenOn, voiceAnswerOn, pureRecallOn, adaptiveGapOn, keiketsuRecallOn, gap, settings.audioSpeech, readingDict, mindmapData, st, homophoneInfo, settings.audioFastAnswerSlow, settings.audioFastSentencePause, readTimes, readExplanation] // eslint-disable-line react-hooks/exhaustive-deps
   );
   // 構成が同じなら（画面を離れて戻ってきた等）再生位置を保つための署名。
   // 署名には「どの問題をどの順で読むか」を決める条件だけを入れる。読み方だけの設定（聞くだけ／自分で答える・
@@ -5129,6 +5140,18 @@ export default function AudioMode({
               <button className={`chip ${readTimes === 1 ? 'active' : ''}`} aria-pressed={readTimes === 1} onClick={() => { if (readTimes !== 1) { updateSettings({ audioReadTimes: 1 }); onToast?.('1回読んだら次の問題へ進みます（次の問題から）'); } }}>1️⃣ 1回で次へ</button>
               <button className={`chip ${readTimes === 2 ? 'active' : ''}`} aria-pressed={readTimes === 2} onClick={() => { if (readTimes !== 2) { updateSettings({ audioReadTimes: 2 }); onToast?.('2回続けて読んでから次の問題へ進みます（次の問題から）'); } }}>2️⃣ 2回続けて次へ</button>
             </div>
+            {/* 四択の選択肢を声で読むか・解説を声で読むか（どちらも読み方だけの設定。今の位置のまま次の問題から効く） */}
+            <div className="chip-row player-read-row" role="group" aria-label="四択の選択肢を読むか">
+              <span className="player-speed-label" aria-hidden="true">選択肢</span>
+              <button className={`chip ${readChoices ? 'active' : ''}`} aria-pressed={readChoices} aria-label="四択の選択肢を読む" onClick={() => { if (!readChoices) { setReadChoices(true); onToast?.('四択の選択肢も読みます。読み終えてから3秒考える間をとります（次の問題から）'); } }}>🔢 読む</button>
+              <button className={`chip ${!readChoices ? 'active' : ''}`} aria-pressed={!readChoices} aria-label="四択の選択肢を読まない" onClick={() => { if (readChoices) { setReadChoices(false); onToast?.('四択の選択肢は読まず、画面にだけ出します（次の問題から）'); } }}>🔇 読まない</button>
+            </div>
+            <div className="chip-row player-read-row" role="group" aria-label="解説を読むか">
+              <span className="player-speed-label" aria-hidden="true">解説</span>
+              <button className={`chip ${readExplanation ? 'active' : ''}`} aria-pressed={readExplanation} aria-label="解説を読む" onClick={() => { if (!readExplanation) { updateSettings({ audioReadExplanation: true }); onToast?.('正解のあとに解説も読みます（次の問題から）'); } }}>📖 読む</button>
+              <button className={`chip ${!readExplanation ? 'active' : ''}`} aria-pressed={!readExplanation} aria-label="解説を読まない" onClick={() => { if (readExplanation) { updateSettings({ audioReadExplanation: false }); onToast?.('解説は読まず、正解だけ読んで次へ進みます。解説は画面に出ます（次の問題から）'); } }}>⏩ 読まない</button>
+            </div>
+            {(pureRecallOn && readChoices) && <div className="hint">完全想起モードの間は、選択肢を読まない設定になります。</div>}
             {/* 速さもプレーヤーの中で変える（以前は「詳細設定」を開いた奥にしか無く、聞きながら変えられなかった）。
                 変えた速さは次に読む文から効く。 */}
             <div className="chip-row player-speed-row" role="group" aria-label="読み上げの速さ">
