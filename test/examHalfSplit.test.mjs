@@ -34,3 +34,12 @@ test('halfSplitAccuracy: 問題数が1問以下ならnull', () => {
   assert.equal(halfSplitAccuracy([{ id: 'a', answer: 0 }], [0]), null);
   assert.equal(halfSplitAccuracy([], []), null);
 });
+
+test('halfSplitAccuracy: 未解答が多い半分は正答率の差（集中力）で判断しない', () => {
+  const order = mkOrder(10);
+  const answers = [0, 0, 0, 0, 0, null, null, null, null, null];
+  const out = halfSplitAccuracy(order, answers);
+  assert.equal(out.second.unanswered, 5);
+  assert.equal(out.dropPt, null);
+  assert.equal(out.blankHeavy, true);
+});

@@ -111,3 +111,39 @@ test('poolForSubject: 既存の科目一致ロジックはそのまま動く', (
   assert.equal(poolForSubject(qs, 'A').length, 3);
   assert.equal(poolForSubject(qs, 'B').length, 0);
 });
+
+test('buildBlueprintExam: 四択があれば○×は出さない（本番は四択だけ）', () => {
+  const qs = [
+    ...makeQuestions('A', 10),
+    ...Array.from({ length: 5 }, (_, i) => ({ id: `A-c${i}`, subject: 'A', type: 'choice', choices: ['1', '2', '3', '4'], answer: 0, question: `A c${i}` })),
+  ];
+  const bp = { session: 'am', label: 't', totalCount: 5, minutes: 5, slots: [{ subject: 'A', count: 5 }] };
+  for (let r = 0; r < 20; r++) {
+    const { order } = buildBlueprintExam(bp, qs);
+    assert.ok(order.every((q) => q.type === 'choice'));
+  }
+});
+
+test('buildBlueprintExam: 同じ過去問から作った問題（原問と派生）を同じ模試に並べない', () => {
+  const qs = [];
+  for (let i = 0; i < 6; i++) {
+    for (const suf of ['', 'a', 'b', 'c']) qs.push({ id: `x-${i}${suf}`, subject: 'A', type: 'choice', choices: ['1', '2', '3', '4'], answer: 0, question: `q${i}${suf}` });
+  }
+  const bp = { session: 'am', label: 't', totalCount: 6, minutes: 5, slots: [{ subject: 'A', count: 6 }] };
+  for (let r = 0; r < 20; r++) {
+    const { order } = buildBlueprintExam(bp, qs);
+    const bases = order.map((q) => q.id.replace(/[a-z]+$/, ''));
+    assert.equal(new Set(bases).size, 6);
+  }
+});
+
+test('buildBlueprintExam: 症例の続きの問題は前の症例と一緒に、続けて出す', () => {
+  const mk = (id, question) => ({ id, subject: 'A', type: 'choice', choices: ['1', '2', '3', '4'], answer: 0, question });
+  const qs = [mk('s-1', '症例の問題'), mk('s-2', '（上記症例の続き）次の問い'), ...Array.from({ length: 8 }, (_, i) => mk(`o-${i}`, `ほか${i}`))];
+  const bp = { session: 'am', label: 't', totalCount: 5, minutes: 5, slots: [{ subject: 'A', count: 5 }] };
+  for (let r = 0; r < 30; r++) {
+    const ids = buildBlueprintExam(bp, qs).order.map((q) => q.id);
+    const i2 = ids.indexOf('s-2');
+    if (i2 >= 0) assert.equal(ids[i2 - 1], 's-1');
+  }
+});

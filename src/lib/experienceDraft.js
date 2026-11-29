@@ -9,7 +9,7 @@ export function buildExperienceDraft({ history = [], examResults = [], level = n
   const overall = overallStats(history);
   const { longestStreak, activeDays } = studyStreak(history);
   const bestExam = examResults
-    .filter((r) => !r.mode || r.mode === 'am' || r.mode === 'pm')
+    .filter((r) => !r.mode || r.mode === 'am' || r.mode === 'pm' || r.mode === 'full')
     .reduce((best, r) => (best == null || r.scorePct > best.scorePct ? r : best), null);
   // 模試スコアの安定判定（g100Progress.jsのexamScoreStability。直近3回平均とその前3回平均を比較）。
   // 以前はベストスコア1件しか使っておらず、「安定してきた」という改善のストーリーが書けなかった。

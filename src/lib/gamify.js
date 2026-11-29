@@ -29,7 +29,8 @@ export function computeBadges(history, srs, questions, examResults, isInReviewFn
     if (questionStatus(srs[q.id], isInReviewFn, matureInterval) === 'mastered') mastered += 1;
   });
   const subjectsStudied = new Set(history.map((h) => h.subject).filter(Boolean)).size;
-  const passedExam = (examResults || []).some((r) => r.passed);
+  // 合格ライン到達は本番と同じ形（午前・午後・通し）だけで数える（選択式・やり直しの60%は対象外）
+  const passedExam = (examResults || []).some((r) => r.passed && (!r.mode || ['am', 'pm', 'full'].includes(r.mode)));
   const examCount = (examResults || []).length;
 
   const mk = (id, icon, title, desc, cur, goal) => ({

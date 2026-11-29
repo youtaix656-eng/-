@@ -49,7 +49,7 @@ export function partnerOf(id, linkOf, pairOf) {
 
 // idが属する症例チェーンを、根本（最初の原問）から順に並べた配列で返す
 // （3問以上つながる症例チェーンにも対応。続きの続き、を辿れるだけ辿る）。
-function chainOf(id, linkOf, pairOf) {
+export function chainOf(id, linkOf, pairOf) {
   let root = id;
   while (linkOf.has(root)) root = linkOf.get(root);
   const chain = [root];

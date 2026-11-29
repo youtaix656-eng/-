@@ -87,3 +87,12 @@ test('ジャンル・キーワードが無ければnullのまま返す（呼び�
   assert.equal(c.genre, null);
   assert.equal(c.keyword, null);
 });
+
+test('pickTopResumeCandidate: 通しの休憩中は午後の90問が残っている候補として出す', () => {
+  const c = pickTopResumeCandidate({
+    examProgress: { stage: 'break', ids: ['a', 'b'], idx: 2, fullPhase: 'am', at: 10 },
+    questions: [],
+  });
+  assert.equal(c.key, 'exam');
+  assert.equal(c.remaining, 90);
+});

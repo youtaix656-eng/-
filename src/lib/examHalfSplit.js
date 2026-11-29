@@ -8,15 +8,22 @@ export function halfSplitAccuracy(order, answers) {
   const calc = (from, to) => {
     let total = 0;
     let correct = 0;
+    let unanswered = 0;
     for (let i = from; i < to; i++) {
       total += 1;
-      if (answers[i] === order[i].answer) correct += 1;
+      if (answers[i] == null) unanswered += 1;
+      else if (answers[i] === order[i].answer) correct += 1;
     }
-    return { total, correct, accuracy: total > 0 ? correct / total : null };
+    return { total, correct, unanswered, accuracy: total > 0 ? correct / total : null };
   };
   const first = calc(0, mid);
   const second = calc(mid, n);
+  // 未解答が多い半分は「集中力」ではなく「時間が足りなかった／途中でやめた」なので、
+  // 正答率の差で判断しない（未解答が1割を超えたら差を出さない）。
+  const tooManyBlank = (h) => h.unanswered > h.total * 0.1;
   const dropPt =
-    first.accuracy != null && second.accuracy != null ? Math.round((first.accuracy - second.accuracy) * 100) : null;
-  return { first, second, dropPt };
+    first.accuracy != null && second.accuracy != null && !tooManyBlank(first) && !tooManyBlank(second)
+      ? Math.round((first.accuracy - second.accuracy) * 100)
+      : null;
+  return { first, second, dropPt, blankHeavy: tooManyBlank(first) || tooManyBlank(second) };
 }

@@ -2,6 +2,11 @@
 // 実際に出題する問題列を組み立てる純粋関数群。
 
 import { subjectMatches } from '../data/examScope.js';
+import { buildCaseLinkMap, chainOf, isCaseContinuation } from './casePairs.js';
+
+// 同じ過去問から作った問題（原問と一問一答の派生 A/B/C/D）は id の末尾の英字だけが違う。
+// 同じ模試に並ぶと、片方の選択肢・解説がもう片方の答えになってしまう。
+export const baseIdOf = (id) => String(id || '').replace(/^(.*\d)[a-z]+$/, '$1');
 
 export function shuffle(arr) {
   const a = [...arr];
@@ -45,7 +50,7 @@ export function groupIntegratedCases(questions, examSession) {
 //   avoidIds：直近の模試で使った問題（#11・#16。あれば後回しにして使い回しを減らす）。
 //   srs：あれば「通常学習で解いたことがある問題」を未出題の中でも優先する（#19。
 //   まったくの初見をいきなり模試で出すより、定着確認に使う方が測定として意味がある）。
-function pickFromSlot(questions, slot, used, avoidIds = new Set(), srs = null) {
+function pickFromSlot(questions, slot, used, avoidIds = new Set(), srs = null, usedBase = new Set(), caseLink = null) {
   if (slot.integrated) {
     const cases = shuffle(groupIntegratedCases(questions, slot.integratedSession));
     // 未出題のケースを優先し、足りなければ直近で使ったケースも混ぜる（#16）。
@@ -59,17 +64,25 @@ function pickFromSlot(questions, slot, used, avoidIds = new Set(), srs = null) {
       picked.push(...group);
     }
     const truncated = picked.slice(0, slot.count);
-    truncated.forEach((q) => used.add(q.id));
+    truncated.forEach((q) => { used.add(q.id); usedBase.add(baseIdOf(q.id)); });
     let shortfall = slot.count - truncated.length;
     const fallbackPicked = [];
     if (shortfall > 0 && slot.fallbackSubjects && slot.fallbackSubjects.length) {
       const fallbackPool = shuffle(
         slot.fallbackSubjects.flatMap((s) => poolForSubject(questions, s, null))
-      ).filter((q) => !used.has(q.id));
-      for (const q of fallbackPool) {
-        if (fallbackPicked.length >= shortfall) break;
-        fallbackPicked.push(q);
-        used.add(q.id);
+      )
+        // 代わりの問題も、続きだけの問題を出さない・○×は後回し・直近に使った問題は後回し
+        .filter((q) => !used.has(q.id) && !isCaseContinuation(q) && !(caseLink && caseLink.pairOf.has(q.id)))
+        .sort((a, b) => (avoidIds.has(a.id) ? 2 : 0) + (a.type === 'ox' ? 1 : 0) - ((avoidIds.has(b.id) ? 2 : 0) + (b.type === 'ox' ? 1 : 0)));
+      for (const allowSameBase of [false, true]) {
+        for (const q of fallbackPool) {
+          if (fallbackPicked.length >= shortfall) break;
+          if (used.has(q.id)) continue;
+          if (!allowSameBase && usedBase.has(baseIdOf(q.id))) continue;
+          fallbackPicked.push(q);
+          used.add(q.id);
+          usedBase.add(baseIdOf(q.id));
+        }
       }
     }
     return {
@@ -80,17 +93,41 @@ function pickFromSlot(questions, slot, used, avoidIds = new Set(), srs = null) {
       fromFallback: fallbackPicked.length,
     };
   }
-  const pool = shuffle(poolForSubject(questions, slot.subject, slot.excludeTags)).filter(
-    (q) => !used.has(q.id)
-  );
-  const fresh = pool.filter((q) => !avoidIds.has(q.id));
-  const usedRecently = pool.filter((q) => avoidIds.has(q.id));
-  // #19：未出題（fresh）の中でも、通常学習（srs）で既に解いたことがある問題を先に出す
-  // （sortは安定ソートなので、シャッフルによるランダム性はグループ内で保たれる）。
-  if (srs) fresh.sort((a, b) => (srs[b.id] ? 1 : 0) - (srs[a.id] ? 1 : 0));
-  const ordered = [...fresh, ...usedRecently];
-  const picked = ordered.slice(0, slot.count);
-  picked.forEach((q) => used.add(q.id));
+  const pool = poolForSubject(questions, slot.subject, slot.excludeTags).filter((q) => !used.has(q.id));
+  // 症例の連問（「（上記◯◯の続き）」）は、つながる問題ごと1つのまとまりとして選ぶ
+  // （続きだけが出ると、どの症例の話か分からない）。
+  const inPool = new Map(pool.map((q) => [q.id, q]));
+  const seen = new Set();
+  const units = [];
+  for (const q of pool) {
+    if (seen.has(q.id)) continue;
+    const ids = caseLink ? chainOf(q.id, caseLink.linkOf, caseLink.pairOf) : [q.id];
+    const members = ids.map((id) => inPool.get(id)).filter(Boolean);
+    if (!members.length) members.push(q);
+    members.forEach((m) => seen.add(m.id));
+    units.push(members);
+  }
+  // 並べ方（シャッフルしたあと安定ソート＝同じ条件の中ではランダムのまま）：
+  //   ①直近の模試で使っていない ②続きの問題が前の症例なしで出ない
+  //   ③○×を含まない（本番は四択だけ）④通常学習で解いたことがある（#19）
+  const score = (u) =>
+    (u.some((q) => avoidIds.has(q.id)) ? 8 : 0)
+    + (isCaseContinuation(u[0]) ? 4 : 0)
+    + (u.some((q) => q.type === 'ox') ? 2 : 0)
+    + (srs && !u.some((q) => srs[q.id]) ? 1 : 0);
+  const ordered = shuffle(units).sort((a, b) => score(a) - score(b));
+  const picked = [];
+  const takeUnits = (allowSameBase) => {
+    for (const u of ordered) {
+      if (picked.length >= slot.count) break;
+      if (u.some((q) => used.has(q.id))) continue;
+      if (u.length > slot.count - picked.length) continue;
+      if (!allowSameBase && u.some((q) => usedBase.has(baseIdOf(q.id)))) continue;
+      u.forEach((q) => { picked.push(q); used.add(q.id); usedBase.add(baseIdOf(q.id)); });
+    }
+  };
+  takeUnits(false);
+  if (picked.length < slot.count) takeUnits(true); // 足りない時だけ同じ過去問由来も使う
   return { picked, requested: slot.count, got: picked.length, fromIntegrated: 0, fromFallback: 0 };
 }
 
@@ -99,13 +136,15 @@ function pickFromSlot(questions, slot, used, avoidIds = new Set(), srs = null) {
 //   opts.avoidIds：直近の模試で使った問題id（Set）。opts.srs：通常学習のSRS状態（#19用、任意）。
 export function buildBlueprintExam(blueprint, questions, opts = {}) {
   const { avoidIds = new Set(), srs = null } = opts;
+  const caseLink = opts.caseLink || buildCaseLinkMap(questions);
   const used = new Set();
+  const usedBase = new Set();
   const regularBlocks = [];
   const integratedBlocks = [];
   const shortfalls = [];
 
   for (const slot of blueprint.slots) {
-    const result = pickFromSlot(questions, slot, used, avoidIds, srs);
+    const result = pickFromSlot(questions, slot, used, avoidIds, srs, usedBase, caseLink);
     if (result.got < result.requested) {
       shortfalls.push({
         subject: slot.subject,
@@ -115,10 +154,21 @@ export function buildBlueprintExam(blueprint, questions, opts = {}) {
       });
     }
     if (slot.integrated) integratedBlocks.push(...result.picked);
-    else regularBlocks.push(...shuffle(result.picked));
+    else regularBlocks.push(...result.picked);
   }
 
-  const order = [...shuffle(regularBlocks), ...integratedBlocks];
+  // 連問はまとまりのまま並べ替える（1問ずつシャッフルすると続きが離れる）
+  const unitOrder = [];
+  const placed = new Set();
+  for (const q of regularBlocks) {
+    if (placed.has(q.id)) continue;
+    const ids = chainOf(q.id, caseLink.linkOf, caseLink.pairOf);
+    const u = regularBlocks.filter((x) => ids.includes(x.id));
+    const members = u.length ? u : [q];
+    members.forEach((m) => placed.add(m.id));
+    unitOrder.push(members);
+  }
+  const order = [...shuffle(unitOrder).flat(), ...integratedBlocks];
   return { order, shortfalls };
 }
 

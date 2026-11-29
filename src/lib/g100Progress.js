@@ -46,7 +46,7 @@ export function aRankMasteryRate(questions, srs) {
 // 模試スコアが安定しているか（直近3回平均と、その前3回平均の差が小さいか）。
 // 対象は午前/午後（本番同形式）のみ・新しい→古い順を想定。6回未満は判定不可（stable:null）。
 export function examScoreStability(examResults) {
-  const scoped = (examResults || []).filter((r) => !r.mode || r.mode === 'am' || r.mode === 'pm');
+  const scoped = (examResults || []).filter((r) => !r.mode || r.mode === 'am' || r.mode === 'pm' || r.mode === 'full');
   if (scoped.length < 3) return { stable: null, recentAvg: null };
   const recent = scoped.slice(0, 3).map((r) => r.scorePct);
   const recentAvg = Math.round(recent.reduce((a, b) => a + b, 0) / recent.length);

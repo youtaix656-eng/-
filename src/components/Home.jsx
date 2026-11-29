@@ -285,14 +285,17 @@ export default function Home({ store, onNavigate, onResumeQuiz, installPrompt, o
       // 午前ぶん（amSnapshot）を足して180問中の通算位置を出す（そうしないと「45/90問」の
       // ように見えて、実際は既に午前90問を終えていることが伝わらない）。
       const amDone = p.fullPhase === 'pm' && p.amSnapshot?.order?.length ? p.amSnapshot.order.length : 0;
-      const idx = (p.idx || 0) + amDone;
-      const len = p.ids.length + amDone;
+      // 通しの休憩中（午前を解き終えて午後はまだ）：午前ぶんを解き終えた位置として出す
+      const onBreak = p.stage === 'break';
+      const idx = onBreak ? p.ids.length : (p.idx || 0) + amDone;
+      const len = onBreak ? p.ids.length + 90 : p.ids.length + amDone;
       if (idx >= len) return;
       setExamResume({
         idx,
         len,
         presetLabel: p.presetLabel || '',
-        remain: p.timed ? p.remain || 0 : null,
+        onBreak,
+        remain: p.timed && !onBreak ? p.remain || 0 : null,
       });
     });
     return () => {
@@ -595,7 +598,7 @@ export default function Home({ store, onNavigate, onResumeQuiz, installPrompt, o
                   <span className="rt-ico">📝</span>
                   <span className="rt-title">模擬試験{examResume.presetLabel ? `（${examResume.presetLabel}）` : ''}</span>
                   <span className="rt-frac">
-                    {examResume.idx + 1}/{examResume.len}問
+                    {examResume.onBreak ? `休憩中（午前${examResume.idx}問済み）` : `${examResume.idx + 1}/${examResume.len}問`}
                     {examResume.remain != null && examResume.remain > 0 && (
                       <> ・残り{fmtRemainTime(examResume.remain)}</>
                     )}

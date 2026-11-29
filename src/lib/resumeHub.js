@@ -54,6 +54,10 @@ function examCandidate(p, questions) {
   // 午前+午後 通しモードの午後フェーズ中は、保存されているidsが午後の90問だけなので
   // 午前ぶん（amSnapshot）を足して180問中の通算位置を出す（Home.jsxの既存ロジックと同じ）。
   const amDone = p.fullPhase === 'pm' && p.amSnapshot?.order?.length ? p.amSnapshot.order.length : 0;
+  // 通しの休憩中：午前は解き終え、午後の90問が残っている（午後の問題はまだ決まっていない）
+  if (p.stage === 'break') {
+    return { key: 'exam', ...RESUME_FEATURES.exam, subject: '午後（専門科目）', genre: null, keyword: null, remaining: 90, at: p.at || 0 };
+  }
   const idx = (p.idx || 0) + amDone;
   const len = p.ids.length + amDone;
   if (idx >= len) return null;

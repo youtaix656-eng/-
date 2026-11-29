@@ -30,6 +30,8 @@ function fmtTime(sec) {
 const PASS_RATE = 0.6;
 // 得意／苦手／選択式モードの1回あたりの出題数上限
 const PRACTICE_COUNT = 90;
+// 結果画面の長い一覧で最初に出す件数
+const LIST_PREVIEW = 10;
 
 const MODES = [
   { id: 'am', label: '午前', emoji: '🌅', desc: '専門基礎科目 90問（本番同形式・時間制限あり）' },
@@ -39,7 +41,12 @@ const MODES = [
   { id: 'weak', label: '苦手な問題', emoji: '🎯', desc: '苦手なジャンル・キーワードを中心に最大90問' },
   { id: 'pick', label: '選択式', emoji: '🔍', desc: '科目・ジャンル・キーワードを選んで最大90問' },
 ];
-const MODE_BY_ID = Object.fromEntries(MODES.map((m) => [m.id, m]));
+// 結果画面の「誤答だけ・この科目だけもう一度」。元のモード（午前など）として記録すると、
+// 合格ライン2回連続・記録グラフ・合否予測に混ざるので、別のモードとして扱う。
+const RETRY_MODE = { id: 'retry', label: 'やり直し', emoji: '🔁', desc: '' };
+const MODE_BY_ID = Object.fromEntries([...MODES, RETRY_MODE].map((m) => [m.id, m]));
+const FORMAL_MODES = new Set(['am', 'pm', 'full']);
+const isFormalResult = (r) => !r.mode || FORMAL_MODES.has(r.mode);
 
 function todayStr() {
   const d = new Date();
@@ -64,6 +71,10 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
   const [resume, setResume] = useState(null); // 前回の続きから
   const [paused, setPaused] = useState(false); // タイマーの一時停止
   const [zoom, setZoom] = useState(false); // 図の拡大表示
+  // 結果画面の長い一覧（ジャンル別・誤答の一覧）は最初の10件だけ出す
+  const [showAllGenres, setShowAllGenres] = useState(false);
+  const [showAllWrong, setShowAllWrong] = useState(false);
+  useEffect(() => { if (stage !== 'result') { setShowAllGenres(false); setShowAllWrong(false); } }, [stage]);
   const timerRef = useRef(null);
   const remainRef = useRef(0);
   useEffect(() => { remainRef.current = remain; }, [remain]);
@@ -87,17 +98,23 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
   const [pausedMs, setPausedMs] = useState(0);
   const pauseStartRef = useRef(null);
   const togglePause = () => {
-    setPaused((v) => {
-      const next = !v;
-      if (next) {
-        pauseStartRef.current = Date.now();
-        setPauseCount((c) => c + 1);
-      } else if (pauseStartRef.current) {
-        setPausedMs((m) => m + (Date.now() - pauseStartRef.current));
-        pauseStartRef.current = null;
-      }
-      return next;
-    });
+    // 副作用は setState の中に書かない（開発時の二重呼び出しで二度数えるため）
+    const next = !paused;
+    const now = Date.now();
+    if (next) {
+      pauseStartRef.current = now;
+      setPauseCount((c) => c + 1);
+      // 止めている間を「その問題にかけた時間」に数えない
+      const cur = idxAtRef.current;
+      if (cur && timeSpentRef.current[cur.idx] != null) timeSpentRef.current[cur.idx] += (now - cur.at) / 1000;
+      idxAtRef.current = { idx: cur?.idx ?? 0, at: now };
+    } else {
+      const started = pauseStartRef.current;
+      if (started) setPausedMs((m) => m + (now - started));
+      pauseStartRef.current = null;
+      idxAtRef.current = { idx: idxAtRef.current?.idx ?? 0, at: now };
+    }
+    setPaused(next);
   };
 
   // ---- ペース管理（①）：本番形式(am/pm)の各問にかけた時間を計測し、
@@ -294,6 +311,11 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
       picked = preferUnused(shuffle(pickPool), avoidIdsFor(modeId)).slice(0, PRACTICE_COUNT);
     }
     if (!picked.length) return;
+    // 一時停止の回数・時間・時間切れは、前の模試から持ち越さない
+    setPauseCount(0);
+    setPausedMs(0);
+    pauseStartRef.current = null;
+    setTimeUp(false);
     setShortfalls(sf);
     setOrder(picked);
     setAnswers(new Array(picked.length).fill(null));
@@ -316,6 +338,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
     setTimed(true);
     setRemain(EXAM_BLUEPRINT_PM.minutes * 60);
     setPaused(false);
+    setTimeUp(false);
     setFullPhase('pm');
     setStage('running');
     appendExamUsageLog('pm', built.order.map((q) => q.id)).then(setExamUsageLogState);
@@ -327,7 +350,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
     let alive = true;
     storage.loadExamProgress().then((p) => {
       if (!alive || !p || !Array.isArray(p.ids) || !p.ids.length) return;
-      if (p.timed && (p.remain || 0) <= 0) return;
+      if (p.stage !== 'break' && p.timed && (p.remain || 0) <= 0) return;
       const byId = new Map(questions.map((q) => [q.id, q]));
       const rebuilt = p.ids.map((id) => byId.get(id)).filter(Boolean);
       if (rebuilt.length !== p.ids.length) return; // 収録が変わっていたら復元しない
@@ -338,6 +361,20 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
 
   const doResume = () => {
     if (!resume) return;
+    setTimeUp(false);
+    setPauseCount(resume.pauseCount || 0);
+    setPausedMs(resume.pausedMs || 0);
+    pauseStartRef.current = null;
+    if (resume.stage === 'break') {
+      // 通しの休憩中に閉じた：午前ぶんを持ったまま休憩画面へ戻す
+      setModeId('full');
+      setFullPhase('am');
+      setAmSnapshot(resume.amSnapshot || null);
+      setTimed(true);
+      setResume(null);
+      setStage('break');
+      return;
+    }
     const byId = new Map(questions.map((q) => [q.id, q]));
     setOrder(resume.ids.map((id) => byId.get(id)));
     setAnswers(resume.answers || new Array(resume.ids.length).fill(null));
@@ -362,8 +399,8 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoResume, resume]);
 
-  // 試験中は1問ごと（解答・移動ごと）に途中経過を保存
-  useEffect(() => {
+  // 試験中は1問ごと（解答・移動ごと）と15秒ごとに途中経過を保存
+  const saveProgress = () => {
     if (stage !== 'running' || order.length === 0) return;
     storage.saveExamProgress({
       ids: order.map((q) => q.id),
@@ -375,9 +412,16 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
       presetLabel: MODE_BY_ID[modeId]?.label,
       fullPhase,
       amSnapshot,
+      pauseCount,
+      pausedMs,
       at: Date.now(),
     });
-  }, [stage, idx, answers, order]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
+  const saveProgressRef = useRef(null);
+  saveProgressRef.current = saveProgress;
+  useEffect(() => {
+    saveProgress();
+  }, [stage, idx, answers, order, pauseCount]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 試験をリセット（途中経過を破棄してモード選択へ戻す）
   const resetExam = () => {
@@ -395,17 +439,26 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
   };
 
   // タイマー（時間制限モードのみ・一時停止中はカウントしない）
+  // 時間切れの採点は、タイマーを仕掛けた時点の関数ではなく最新の finish を呼ぶ
+  // （古い関数だと、その時点の解答＝ほぼ未解答のまま採点していた）。
+  const finishRef = useRef(null);
+  const [timeUp, setTimeUp] = useState(false);
   useEffect(() => {
     if (stage !== 'running' || !timed || paused) return;
     timerRef.current = setInterval(() => {
-      setRemain((r) => {
-        if (r <= 1) {
-          clearInterval(timerRef.current);
-          finish();
-          return 0;
-        }
-        return r - 1;
-      });
+      const r = remainRef.current;
+      if (r <= 1) {
+        clearInterval(timerRef.current);
+        remainRef.current = 0;
+        setRemain(0);
+        setTimeUp(true);
+        finishRef.current?.();
+        return;
+      }
+      remainRef.current = r - 1;
+      setRemain(r - 1);
+      // 残り時間は15秒ごとにも保存する（問題を移った時だけだと、閉じた時に時間が戻る）
+      if ((r - 1) % 15 === 0) saveProgressRef.current?.();
     }, 1000);
     return () => clearInterval(timerRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -413,18 +466,27 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
   // 問題が切り替わったら図の拡大表示は閉じる
   useEffect(() => { setZoom(false); }, [idx]);
 
+  // 選んでいる答えをもう一度押すと取り消す（本番の答案と同じく、空欄に戻せる）
   const selectAnswer = (choiceIdx) => {
     setAnswers((prev) => {
       const next = [...prev];
-      next[idx] = choiceIdx;
+      next[idx] = next[idx] === choiceIdx ? null : choiceIdx;
       return next;
     });
+  };
+  // 採点の前に、未解答が残っていれば確かめる
+  const confirmFinish = () => {
+    const blank = answers.filter((a) => a == null).length;
+    if (blank > 0 && !confirm(`未解答が${blank}問あります。このまま採点しますか？（未解答は不正解として数えます）`)) return;
+    finish();
   };
 
   // #22：合格ライン2回連続の判定用に、今回の結果が追加される「前」のexamResultsを覚えておく
   // （addExamResultの効果でexamResultsが更新された後の再描画では、examResults[0]が今回自身に
   // なってしまい「前回」の判定が崩れるため、finish()の時点でスナップショットする）。
   const examResultsSnapshotRef = useRef([]);
+  // やり直しの元になったモード（「もう一度挑戦する」で戻る先）
+  const retryFromRef = useRef(null);
 
   const finish = () => {
     clearInterval(timerRef.current);
@@ -435,17 +497,35 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
     if (prev && timeSpentRef.current[prev.idx] != null) {
       timeSpentRef.current[prev.idx] += (now - prev.at) / 1000;
     }
-    const slow = timed ? rankSlowQuestions(order, timeSpentRef.current, 5) : [];
+    // 「使いすぎ」と言えるのは、1問あたりの目安の時間より長くかかった問題だけ
+    const perQ = totalSeconds && order.length ? totalSeconds / order.length : 0;
+    const slow = timed ? rankSlowQuestions(order, timeSpentRef.current, 5, perQ) : [];
     // #21：午前+午後 通しモードで午前が終わった場合は、まだ採点せず休憩をはさむ。
     if (modeId === 'full' && fullPhase === 'am') {
-      setAmSnapshot({ order, answers, slowQuestions: slow, pauseCount, pausedMs });
+      const snap = { order, answers, slowQuestions: slow, pauseCount, pausedMs, timeUp: remainRef.current <= 0 };
+      setAmSnapshot(snap);
       setStage('break');
+      // 休憩中に閉じても午前ぶんが消えないように残す（開き直すと休憩画面に戻る）
+      storage.saveExamProgress({
+        stage: 'break',
+        ids: order.map((q) => q.id),
+        answers,
+        idx: order.length,
+        remain: EXAM_BLUEPRINT_PM.minutes * 60,
+        modeId,
+        timed: true,
+        presetLabel: MODE_BY_ID[modeId]?.label,
+        fullPhase: 'am',
+        amSnapshot: snap,
+        at: Date.now(),
+      });
       return;
     }
     examResultsSnapshotRef.current = examResults || [];
     setSlowQuestions(slow);
     setStage('result');
   };
+  finishRef.current = finish;
 
   // 結果ステージに入ったら履歴へ記録（1回だけ）
   // 未解答（skip）はSRS・復習リストを汚さないよう記録しない（採点上は別途、不正解として集計）。
@@ -476,7 +556,8 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
         count: combinedOrder.length,
         correct: correctCount,
         scorePct,
-        passed: scorePct >= PASS_RATE * 100,
+        // 合否は本番と同じ形のモードだけ（得意・苦手・選択式・やり直しは配分が違う）
+        passed: FORMAL_MODES.has(modeId) && scorePct >= PASS_RATE * 100,
         perSubject,
       });
     }
@@ -494,8 +575,14 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
 
         {resume && (
           <button className="btn primary block lg" style={{ marginBottom: 12 }} onClick={doResume}>
-            ▶ 前回の続きから（{MODE_BY_ID[resume.modeId]?.label || '模試'}・{(resume.idx || 0) + 1}/{resume.ids.length}問
-            {resume.timed ? `・残り${fmtTime(resume.remain || 0)}` : ''}）
+            {resume.stage === 'break' ? (
+              <>▶ 前回の続きから（午前+午後 通し・休憩中：午前{resume.ids.length}問は解き終えています）</>
+            ) : (
+              <>
+                ▶ 前回の続きから（{MODE_BY_ID[resume.modeId]?.label || '模試'}・{(resume.idx || 0) + 1}/{resume.ids.length}問
+                {resume.timed ? `・残り${fmtTime(resume.remain || 0)}` : ''}）
+              </>
+            )}
           </button>
         )}
 
@@ -521,7 +608,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
 
         {/* #30：前回の模試（本番同形式）からの経過日数 */}
         {(() => {
-          const lastFormal = (examResults || []).find((r) => !r.mode || r.mode === 'am' || r.mode === 'pm' || r.mode === 'full');
+          const lastFormal = (examResults || []).find(isFormalResult);
           if (!lastFormal) return null;
           return (
             <p className="inline-note" style={{ marginTop: 10 }}>
@@ -758,9 +845,10 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
               <span>科目名</span>
               <select value={filterSubject} onChange={(e) => applyFilter({ subject: e.target.value })}>
                 <option value="">指定なし</option>
-                {subjectOptions.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
+                {subjectOptions.map((s) => {
+                  const n = SUBJECT_TAG_NAMES.indexOf(s);
+                  return <option key={s} value={s}>{n >= 0 ? `${n + 1}. ` : ''}{s}</option>;
+                })}
               </select>
             </label>
             <label className="mini-field">
@@ -860,7 +948,8 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
       <div className="view">
         <h2 className="view-title">🍵 休憩</h2>
         <div className="card" style={{ textAlign: 'center' }}>
-          <div style={{ fontWeight: 700, fontSize: 18 }}>午前90問、お疲れさまでした</div>
+          <div style={{ fontWeight: 700, fontSize: 18 }}>午前{amSnapshot?.order.length || 90}問、お疲れさまでした</div>
+          {amSnapshot?.timeUp && <p className="inline-note" style={{ color: 'var(--warn)' }}>⏱ 時間切れで午前を終えました。</p>}
           <p className="inline-note" style={{ marginTop: 6 }}>
             午前の途中経過：{amSnapshot?.order.length || 0}問中 {amCorrect}問正解
             （結果は午後も終えてから、180問分をまとめて表示します）
@@ -891,20 +980,28 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
     const rate = combinedOrder.length > 0 ? correctCount / combinedOrder.length : 0;
     const passed = rate >= PASS_RATE;
     const showPassLine = modeId === 'am' || modeId === 'pm' || modeId === 'full';
-    const blueprintForScore = modeId === 'am' ? EXAM_BLUEPRINT_AM : modeId === 'pm' ? EXAM_BLUEPRINT_PM : null;
+    // 通しは午前・午後の配分を合わせて見る（todayFocus.js と同じ考え方）
+    const blueprintForScore = modeId === 'am' ? EXAM_BLUEPRINT_AM : modeId === 'pm' ? EXAM_BLUEPRINT_PM
+      : modeId === 'full' ? { totalCount: EXAM_BLUEPRINT_AM.totalCount + EXAM_BLUEPRINT_PM.totalCount, slots: [...EXAM_BLUEPRINT_AM.slots, ...EXAM_BLUEPRINT_PM.slots] }
+      : null;
+    const unansweredCount = combinedAnswers.filter((a) => a == null).length;
     const halfSplit = halfSplitAccuracy(combinedOrder, combinedAnswers);
     // 科目別の内訳
     const perSubject = {};
     combinedOrder.forEach((q, i) => {
-      if (!perSubject[q.subject]) perSubject[q.subject] = { total: 0, correct: 0 };
+      if (!perSubject[q.subject]) perSubject[q.subject] = { total: 0, correct: 0, blank: 0 };
       perSubject[q.subject].total += 1;
       if (combinedAnswers[i] === q.answer) perSubject[q.subject].correct += 1;
+      if (combinedAnswers[i] == null) perSubject[q.subject].blank += 1;
     });
+    // 並びは出題基準の1〜14番の順（基準に無い科目・総合問題は最後）
+    const subjectRank = (sub) => { const i = SUBJECT_TAG_NAMES.indexOf(sub); return i < 0 ? 99 : i; };
+    const perSubjectRows = Object.entries(perSubject).sort((a, b) => subjectRank(a[0]) - subjectRank(b[0]));
     // #6・#25：出題数の重み×失点率で「伸ばすと効く科目」を出す（午前／午後のみ、配分が分かっているため）
     const contribution = blueprintForScore ? scoreContribution(perSubject, blueprintForScore) : [];
     const shortOfPass = showPassLine && !passed ? pointsShortOfPassLine(correctCount, combinedOrder.length, PASS_RATE) : 0;
     // #22：合格ライン到達が2回連続しているか（午前・午後のみが対象。CLAUDE.mdのゴール判定と同じ定義）
-    const passLineHistory = examResultsSnapshotRef.current.filter((r) => !r.mode || r.mode === 'am' || r.mode === 'pm' || r.mode === 'full');
+    const passLineHistory = examResultsSnapshotRef.current.filter(isFormalResult);
     const streakOk = showPassLine && passed && passLineHistory.length >= 1 && passLineHistory[0]?.passed;
     // ジャンル別の内訳（科目よりさらに細かい。genreBreakdown.jsが単一の正）
     const genreRows = buildGenreBreakdown(
@@ -916,11 +1013,21 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
       .filter((e) => e.chosen !== e.q.answer);
     const wrongQs = wrongEntries.map((e) => e.q);
     const weakness = wrongQs.length > 0 ? buildWeaknessSummary(wrongQs, links) : null;
-    const retryWrong = () => {
-      if (wrongQs.length === 0) return;
+    const startRetry = () => {
+      if (modeId !== 'retry') retryFromRef.current = modeId;
+      setModeId('retry');
       setFullPhase(null);
       setAmSnapshot(null);
       setShortfalls([]);
+      setOverlapPct(null);
+      setSlowQuestions([]);
+      setPauseCount(0);
+      setPausedMs(0);
+      setTimeUp(false);
+    };
+    const retryWrong = () => {
+      if (wrongQs.length === 0) return;
+      startRetry();
       setOrder(wrongQs);
       setAnswers(new Array(wrongQs.length).fill(null));
       setIdx(0);
@@ -933,9 +1040,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
     const retrySubject = (subjectName) => {
       const pool = combinedOrder.filter((q) => q.subject === subjectName);
       if (pool.length === 0) return;
-      setFullPhase(null);
-      setAmSnapshot(null);
-      setShortfalls([]);
+      startRetry();
       setOrder(shuffle(pool));
       setAnswers(new Array(pool.length).fill(null));
       setIdx(0);
@@ -960,16 +1065,22 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
             <small>%</small>
           </div>
           <div className="sub">
-            {combinedOrder.length}問中 {correctCount}問正解 ／ {combinedOrder.length - correctCount}問不正解
+            {combinedOrder.length}問中 {correctCount}問正解 ／ {combinedOrder.length - correctCount - unansweredCount}問不正解
+            {unansweredCount > 0 && ` ／ 未解答${unansweredCount}問`}
             {showPassLine && `　合格ライン ${Math.round(PASS_RATE * 100)}%`}
           </div>
           {!showPassLine && (
             <div className="inline-note" style={{ marginTop: 4 }}>
-              （参考：合格ラインは{Math.round(PASS_RATE * 100)}%。このモードは配分が本番と異なるため合否判定の対象外です＝#29）
+              （参考：合格ラインは{Math.round(PASS_RATE * 100)}%。このモードは配分が本番と異なるため、合否の判定と本番形式の記録には入りません）
             </div>
           )}
         </div>
 
+        {(timeUp || amSnapshot?.timeUp) && (
+          <p className="inline-note" style={{ color: 'var(--warn)' }}>
+            ⏱ {modeId === 'full' ? [amSnapshot?.timeUp ? '午前' : '', timeUp ? '午後' : ''].filter(Boolean).join('・') + 'は' : ''}時間切れで終了しました{unansweredCount > 0 ? `（未解答${unansweredCount}問は不正解として数えています）` : ''}。
+          </p>
+        )}
         {showPassLine && !passed && shortOfPass > 0 && (
           <p className="inline-note">
             あと{shortOfPass}問正解していれば合格ラインでした。
@@ -977,7 +1088,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
         )}
         {streakOk && (
           <p className="inline-note" style={{ color: 'var(--correct)' }}>
-            🎉 2回連続で合格ラインに到達しました。CLAUDE.mdのゴール（合格ライン2回連続）に届いています。
+            🎉 2回連続で合格ラインに到達しました。目標（合格ライン2回連続）に届いています。
           </p>
         )}
 
@@ -989,7 +1100,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
         {(pauseCount > 0 || (amSnapshot?.pauseCount || 0) > 0) && (
           <p className="inline-note">
             一時停止：{pauseCount + (amSnapshot?.pauseCount || 0)}回・合計{Math.round((pausedMs + (amSnapshot?.pausedMs || 0)) / 1000)}秒
-            （本番相当の集中力で解けたかの目安＝#28）
+            （本番相当の集中力で解けたかの目安）
           </p>
         )}
 
@@ -1004,7 +1115,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
             <div className="section-label" style={{ marginTop: 0 }}>📉 伸ばすと効く科目（出題数の重み×失点率）</div>
             <div className="card">
               <p className="inline-note" style={{ margin: '0 0 8px' }}>
-                出題数が多く、かつ間違いが多い科目ほど全体スコアへの影響が大きくなります（配点そのものは未確認のため、あくまで出題数の重みでの目安＝#6）。
+                出題数が多く、かつ間違いが多い科目ほど全体スコアへの影響が大きくなります（配点そのものは未確認のため、あくまで出題数の重みでの目安です）。
               </p>
               {contribution.slice(0, 5).map((r, i) => (
                 <div className="stat-row" key={r.subject}>
@@ -1061,7 +1172,9 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
                 </div>
               </div>
               <p className="inline-note" style={{ marginTop: 8 }}>
-                {halfSplit.dropPt == null
+                {halfSplit.blankHeavy
+                  ? `未解答が${[halfSplit.first.unanswered ? `前半${halfSplit.first.unanswered}問` : '', halfSplit.second.unanswered ? `後半${halfSplit.second.unanswered}問` : ''].filter(Boolean).join('・')}あるため、集中力の比較はしていません。時間配分を見直しましょう。`
+                  : halfSplit.dropPt == null
                   ? '前半・後半どちらも解答が必要です。'
                   : halfSplit.dropPt >= 10
                   ? `後半で正答率が${halfSplit.dropPt}ポイント下がっています。集中力が切れやすいタイミングかもしれません。`
@@ -1076,7 +1189,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
         <div className="section-label" style={{ marginTop: 0 }}>
           科目別の内訳
         </div>
-        {Object.entries(perSubject).map(([s, v]) => {
+        {perSubjectRows.map(([s, v]) => {
           const acc = v.correct / v.total;
           const cls = acc >= 0.7 ? 'bar-good' : acc >= 0.5 ? 'bar-mid' : 'bar-bad';
           return (
@@ -1085,7 +1198,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
                 <span className="stat-subject">{s}</span>
                 <span className="stat-pct">
                   {Math.round(acc * 100)}%
-                  <span className="stat-sub"> （{v.correct}/{v.total}）</span>
+                  <span className="stat-sub"> （{v.correct}/{v.total}{v.blank ? `・未解答${v.blank}` : ''}）</span>
                 </span>
               </div>
               <div className={`bar ${cls}`}>
@@ -1116,10 +1229,11 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
           onClick={() => {
             setFullPhase(null);
             setAmSnapshot(null);
+            if (modeId === 'retry') setModeId(retryFromRef.current || 'am');
             setStage('setup');
           }}
         >
-          もう一度挑戦する
+          {modeId === 'retry' ? `${MODE_BY_ID[retryFromRef.current || 'am']?.label}をもう一度受ける` : 'もう一度挑戦する'}
         </button>
         {wrongQs.length > 0 && (
           <button className="btn accent block lg" style={{ marginTop: 10 }} onClick={retryWrong}>
@@ -1144,7 +1258,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
           <div className="card" style={{ marginTop: 14 }}>
             <div className="section-label" style={{ marginTop: 0 }}>ジャンル別の内訳（苦手順）</div>
             <ul className="genre-stats">
-              {genreRows.map(([g, s]) => {
+              {(showAllGenres ? genreRows : genreRows.slice(0, LIST_PREVIEW)).map(([g, s]) => {
                 const p = Math.round((s.correct / s.total) * 100);
                 return (
                   <li key={g}>
@@ -1155,6 +1269,11 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
                 );
               })}
             </ul>
+            {genreRows.length > LIST_PREVIEW && (
+              <button className="btn ghost sm" onClick={() => setShowAllGenres((v) => !v)}>
+                {showAllGenres ? '10件だけ表示' : `残り${genreRows.length - LIST_PREVIEW}件も見る`}
+              </button>
+            )}
           </div>
         )}
 
@@ -1177,7 +1296,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
         {wrongEntries.length > 0 && (
           <div className="card">
             <div className="section-label" style={{ marginTop: 0 }}>誤答・未解答（{wrongEntries.length}問）</div>
-            {wrongEntries.map(({ q, chosen }) => (
+            {(showAllWrong ? wrongEntries : wrongEntries.slice(0, LIST_PREVIEW)).map(({ q, chosen }) => (
               <div className="list-item" key={q.id}>
                 <div className="li-subject">{q.subject}{isLeech(srs[q.id]) && <span className="risk-badge lv-hot" title={`${LEECH_THRESHOLD}回以上間違えています`}>⚠️ 要注意</span>}</div>
                 <div className="li-q">{q.question || '（図の問題）'}</div>
@@ -1190,6 +1309,11 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
                 {q.explanation && <div className="li-stat">解説：{q.explanation}</div>}
               </div>
             ))}
+            {wrongEntries.length > LIST_PREVIEW && (
+              <button className="btn ghost sm" onClick={() => setShowAllWrong((v) => !v)}>
+                {showAllWrong ? '10問だけ表示' : `残り${wrongEntries.length - LIST_PREVIEW}問も見る`}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1199,7 +1323,16 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
   // ---- 試験中 ----
   const current = order[idx];
   const answered = answers.filter((a) => a !== null).length;
-  const timeWarn = timed && remain <= 60;
+  // 残り10分を切ったら色を変える（最後の見直しの時間を残すため）
+  const timeWarn = timed && remain <= 600;
+  // 今の問題より後ろ→前の順で、次の未解答の問題
+  const nextBlankIdx = (() => {
+    for (let k = 1; k <= order.length; k++) {
+      const j = (idx + k) % order.length;
+      if (answers[j] == null && j !== idx) return j;
+    }
+    return -1;
+  })();
   const CurFig = current.figure ? figureFor(current.figure) : null;
   // 総合問題（連問）のセクション区切り
   const isIntegrated = current.subject === '総合問題';
@@ -1319,11 +1452,16 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
             次へ →
           </button>
         ) : (
-          <button className="btn accent" onClick={finish}>
+          <button className="btn accent" onClick={confirmFinish}>
             採点する
           </button>
         )}
       </div>
+      {nextBlankIdx >= 0 && answered > 0 && (
+        <button className="btn ghost block sm" style={{ marginTop: 8 }} onClick={() => setIdx(nextBlankIdx)}>
+          ▶ 未解答の問題へ（第{nextBlankIdx + 1}問・残り{order.length - answered}問）
+        </button>
+      )}
 
       <button
         className="btn ghost block sm"
@@ -1378,7 +1516,8 @@ function predictExam(results, passLine) {
 // 模試の結果履歴と、合格ライン到達の推移グラフ＋合否予測
 // 対象は午前／午後／午前+午後通し（本番同形式）の結果のみ（得意・苦手・選択式は合格ラインの対象外のため除く）。
 function ExamHistory({ results, passLine }) {
-  const scoped = results.filter((r) => !r.mode || r.mode === 'am' || r.mode === 'pm' || r.mode === 'full');
+  const scoped = results.filter(isFormalResult);
+  const [picked, setPicked] = useState(null); // 押した棒（スマホでは title が出ないため、下に詳細を出す）
   if (scoped.length === 0) return null;
   // 古い→新しい（左→右）に並べ、直近20件
   const items = [...scoped].slice(0, 20).reverse();
@@ -1388,7 +1527,7 @@ function ExamHistory({ results, passLine }) {
   const pred = predictExam(scoped, passLine);
   return (
     <div style={{ marginTop: 18 }}>
-      <div className="section-label" style={{ marginTop: 0 }}>午前・午後の記録（{scoped.length}回）</div>
+      <div className="section-label" style={{ marginTop: 0 }}>本番形式（午前・午後・通し）の記録（{scoped.length}回）</div>
 
       {pred && (
         <div className="card exam-predict">
@@ -1441,6 +1580,11 @@ function ExamHistory({ results, passLine }) {
               <div
                 className="exam-chart-col"
                 key={r.id || i}
+                role="button"
+                tabIndex={0}
+                onClick={() => setPicked(r)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setPicked(r); }}
+                style={{ cursor: 'pointer', outline: picked === r ? '1px solid var(--text-sub)' : undefined }}
                 title={`${d.toLocaleDateString('ja-JP')}：${r.scorePct}%${ph ? `（${ph.label}）` : ''}`}
               >
                 <div className={`exam-chart-bar ${r.passed ? 'pass' : 'fail'}`} style={{ height: `${Math.max(4, r.scorePct)}%` }} />
@@ -1454,8 +1598,17 @@ function ExamHistory({ results, passLine }) {
           </div>
         </div>
         <div className="inline-note" style={{ textAlign: 'center', marginTop: 6 }}>
-          緑＝合格ライン到達／灰＝未満。左（過去）→右（最近）。数字はロードマップのフェーズ番号（カーソルで詳細）。
+          緑＝合格ライン到達／灰＝未満。左（過去）→右（最近）。小さい数字はロードマップのフェーズ番号。棒を押すと詳しく出ます。
         </div>
+        {picked && (() => {
+          const d = new Date(picked.at);
+          const ph = phaseForDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+          return (
+            <p className="inline-note" style={{ textAlign: 'center', marginTop: 6 }}>
+              {d.toLocaleDateString('ja-JP')}・{picked.modeLabel || '模試'}：{picked.scorePct}%（{picked.count}問中{picked.correct}問正解）{ph ? `・${ph.label}` : ''}
+            </p>
+          );
+        })()}
       </div>
     </div>
   );

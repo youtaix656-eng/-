@@ -15,10 +15,11 @@ export function isBehindPace(idx, expectedIdx, margin = 2) {
 }
 
 // 各問にかけた時間（秒、order[i]に対応）から、時間を使いすぎた問題の上位を返す
-export function rankSlowQuestions(order, timeSpent, limit = 5) {
+//   minSec：これより短い問題は「使いすぎ」とは言えないので出さない（既定は0＝全部）。
+export function rankSlowQuestions(order, timeSpent, limit = 5, minSec = 0) {
   return order
     .map((q, i) => ({ q, sec: timeSpent[i] || 0 }))
-    .filter((r) => r.sec > 0)
+    .filter((r) => r.sec > 0 && r.sec >= minSec)
     .sort((a, b) => b.sec - a.sec)
     .slice(0, limit);
 }
