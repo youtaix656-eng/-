@@ -1821,7 +1821,7 @@ export default function AudioMode({
   // 問題の前の効果音（録音学習の型：効果音→問題→無音→答え）。問題を読む種類の項目だけ
   const withQBeep = (steps, item) => (rec.qBeep && item && item.q && ['question', 'choices', 'cloze'].includes(item.kind) && !skipQuestionText
     ? [{ phase: PHASES.QUESTION, tone: 880 }, ...steps] : steps);
-  const buildSteps = (item, prev = null) => withPace(withQBeep(buildStepsRaw(item, prev), item), item).flatMap((s) => {
+  const buildSteps = (item, prev = null) => withPace(withQBeep(buildStepsRaw(item, prev), item), item).flatMap((s0) => fastSplit(s0)).flatMap((s) => {
     // 対策案16・17：長い解答・解説は文ごとに区切り、間を入れる
     if (st && speechStyle.sentencePause && s.say && (s.phase === PHASES.ANSWER || s.phase === PHASES.NOTE)) {
       const parts = st.splitSentences(s.say);
@@ -1834,6 +1834,34 @@ export default function AudioMode({
     }
     return [toStep(s, item)];
   });
+  // 速く聞く時の聞き取りやすさ（2倍より速い時だけ）。
+  // ①正解（「正解は、◯番、◯◯。」）だけは2倍で読み、解説は設定の速さのまま（いちばん聞き逃したくない所だけ落とす）。
+  // ②文の終わりごとに短い一拍（0.15秒）を入れる。速い読み上げは文の切れ目が詰まって、どこで1つの話が終わったか分からなくなるため。
+  // どちらも既定オン（settings.audioFastAnswerSlow／audioFastSentencePause を false にすると切れる）。
+  const FAST_ANSWER_RATE = 2;
+  const FAST_SENTENCE_PAUSE_MS = 150;
+  const fastSplit = (s) => {
+    const r = s.rate ?? rate;
+    if (!s.say || !(r > FAST_ANSWER_RATE)) return [s];
+    let out = [s];
+    if (settings.audioFastAnswerSlow !== false && s.phase === PHASES.ANSWER && s.rate == null && s.say.startsWith('正解は')) {
+      const cut = [s.say.indexOf(' 解説。'), s.say.indexOf('誤りの文です')].filter((i) => i > 0).sort((a, b) => a - b)[0];
+      const head = cut ? s.say.slice(0, cut) : s.say;
+      const tail = cut ? s.say.slice(cut).trim() : '';
+      out = [{ ...s, say: head, rate: FAST_ANSWER_RATE }];
+      if (tail) out.push({ ...s, say: tail });
+    }
+    if (settings.audioFastSentencePause !== false && !speechStyle.sentencePause) {
+      out = out.flatMap((x) => {
+        if (!x.say) return [x];
+        // 後読みの正規表現は使わない（古いSafariで読み込みごと落ちる）
+        const parts = (x.say.match(/[^。！？!?]+[。！？!?]*/g) || []).map((t) => t.trim()).filter(Boolean);
+        if (parts.length < 2) return [x];
+        return parts.flatMap((part, i) => (i < parts.length - 1 ? [{ ...x, say: part }, { wait: FAST_SENTENCE_PAUSE_MS }] : [{ ...x, say: part }]));
+      });
+    }
+    return out;
+  };
   const toStep = (s, item) => {
     let step = s.say ? { ...s, say: applyPronunciation(s.say) } : s;
     // 問題の声と答えの声を分ける（声B）。同じ声しか無い時は高さを変えて聞き分けられるようにする
@@ -1859,7 +1887,7 @@ export default function AudioMode({
   // 再生計画（steps＝読み上げ手順, display＝画面表示用にそのままの item）
   const builtPlan = useMemo(
     () => plan.map((item, i) => ({ steps: buildSteps(item, i > 0 ? plan[i - 1] : null), display: item })),
-    [plan, readSubject, readHint, reverse, readSide, readChoices, recallMode, skipQuestionText, shuffleChoicesOn, kwMeta, links, settings.pronunciationFixes, outputModeOn, keywordEmphasisOn, newSlowdownOn, answeredIds, rate, settings.audioRec, voices, settings.voiceURI, settings.speechPitch, firstLetterOnly, storyPauseOn, whyOnAnswerOn, ifThenOn, voiceAnswerOn, pureRecallOn, adaptiveGapOn, keiketsuRecallOn, gap, settings.audioSpeech, readingDict, mindmapData, st, homophoneInfo] // eslint-disable-line react-hooks/exhaustive-deps
+    [plan, readSubject, readHint, reverse, readSide, readChoices, recallMode, skipQuestionText, shuffleChoicesOn, kwMeta, links, settings.pronunciationFixes, outputModeOn, keywordEmphasisOn, newSlowdownOn, answeredIds, rate, settings.audioRec, voices, settings.voiceURI, settings.speechPitch, firstLetterOnly, storyPauseOn, whyOnAnswerOn, ifThenOn, voiceAnswerOn, pureRecallOn, adaptiveGapOn, keiketsuRecallOn, gap, settings.audioSpeech, readingDict, mindmapData, st, homophoneInfo, settings.audioFastAnswerSlow, settings.audioFastSentencePause] // eslint-disable-line react-hooks/exhaustive-deps
   );
   // 構成が同じなら（画面を離れて戻ってきた等）再生位置を保つための署名。
   // 署名には「どの問題をどの順で読むか」を決める条件だけを入れる。読み方だけの設定（聞くだけ／自分で答える・
@@ -5103,6 +5131,18 @@ export default function AudioMode({
                 <input type="checkbox" checked={!!settings.audioGapFollowRate} onChange={(e) => updateSettings({ audioGapFollowRate: e.target.checked })} />
                 間も速さに合わせて短くする（{rate.toFixed(2)}倍なら間も約{Math.round(100 / Math.min(rate, 4))}%。0.3秒より短くはしません）
               </label>
+            )}
+            {rate > 2 && (
+              <>
+                <label className="hint" style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '4px 0 0' }}>
+                  <input type="checkbox" checked={settings.audioFastAnswerSlow !== false} onChange={(e) => updateSettings({ audioFastAnswerSlow: e.target.checked })} />
+                  正解（「正解は、◯番、◯◯」）だけは2倍で読む（解説は{rate.toFixed(2)}倍のまま）
+                </label>
+                <label className="hint" style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '4px 0 0' }}>
+                  <input type="checkbox" checked={settings.audioFastSentencePause !== false} onChange={(e) => updateSettings({ audioFastSentencePause: e.target.checked })} />
+                  文の終わりごとに短い一拍を入れる（0.15秒）
+                </label>
+              </>
             )}
 
             <div className="player-controls">
