@@ -1884,10 +1884,40 @@ export default function AudioMode({
     return step;
   };
 
+  // 1回で次へ／2回続けて次へ（settings.audioReadTimes。既定は1）。
+  // 2回の時は、1問を最後まで読んだあと「2回目。」と言って（「もう一度」は数字を3回読む所と重なるので使わない）同じ問題をもう一度読み、それから次へ進む。
+  // 2回目は：考える間を短く（最大2秒）・「思い出してみよう」の一言は省く・自分で答える／声で解答の待ちは
+  // 置かない（1回目で答えたので、2回目は聞いて確かめるだけ）・問題の前の合図音は鳴らさない。
+  // 案内（残り◯問・テーマ・2周目）は1回だけ。
+  const readTimes = settings.audioReadTimes === 2 ? 2 : 1;
+  const REPEAT_SKIP_KINDS = ['progress', 'intro', 'passNote'];
+  const withRepeat = (steps, item) => {
+    if (readTimes !== 2 || !item || REPEAT_SKIP_KINDS.includes(item.kind)) return steps;
+    const hasSay = steps.some((x) => x.say);
+    if (!hasSay) return steps;
+    const first = [];
+    let cut = false;
+    for (const x of steps) {
+      if (x.waitNextGap) { cut = true; continue; } // 次の問題までの間は2回目のあとに回す
+      first.push(x);
+    }
+    const second = [{ phase: PHASES.QUESTION, pass: 2, say: '2回目。' }];
+    for (const x of steps) {
+      if (x.waitNextGap) continue;
+      if (x.phase === PHASES.GAP && x.say) continue; // 「思い出してみよう」等の一言
+      if (typeof x.tone === 'number') continue; // 問題の前の合図音
+      let y = { ...x, pass: 2 };
+      if (y.waitManual) { const { waitManual, ...rest } = y; y = { ...rest, waitGap: 'cap2' }; }
+      if (y.waitGap) y = { ...y, waitGap: 'cap2' };
+      second.push(y);
+    }
+    return [...first, { wait: 600 }, ...second, ...(cut ? [{ waitNextGap: true }] : [{ wait: 300 }])];
+  };
+
   // 再生計画（steps＝読み上げ手順, display＝画面表示用にそのままの item）
   const builtPlan = useMemo(
-    () => plan.map((item, i) => ({ steps: buildSteps(item, i > 0 ? plan[i - 1] : null), display: item })),
-    [plan, readSubject, readHint, reverse, readSide, readChoices, recallMode, skipQuestionText, shuffleChoicesOn, kwMeta, links, settings.pronunciationFixes, outputModeOn, keywordEmphasisOn, newSlowdownOn, answeredIds, rate, settings.audioRec, voices, settings.voiceURI, settings.speechPitch, firstLetterOnly, storyPauseOn, whyOnAnswerOn, ifThenOn, voiceAnswerOn, pureRecallOn, adaptiveGapOn, keiketsuRecallOn, gap, settings.audioSpeech, readingDict, mindmapData, st, homophoneInfo, settings.audioFastAnswerSlow, settings.audioFastSentencePause] // eslint-disable-line react-hooks/exhaustive-deps
+    () => plan.map((item, i) => ({ steps: withRepeat(buildSteps(item, i > 0 ? plan[i - 1] : null), item), display: item })),
+    [plan, readSubject, readHint, reverse, readSide, readChoices, recallMode, skipQuestionText, shuffleChoicesOn, kwMeta, links, settings.pronunciationFixes, outputModeOn, keywordEmphasisOn, newSlowdownOn, answeredIds, rate, settings.audioRec, voices, settings.voiceURI, settings.speechPitch, firstLetterOnly, storyPauseOn, whyOnAnswerOn, ifThenOn, voiceAnswerOn, pureRecallOn, adaptiveGapOn, keiketsuRecallOn, gap, settings.audioSpeech, readingDict, mindmapData, st, homophoneInfo, settings.audioFastAnswerSlow, settings.audioFastSentencePause, readTimes] // eslint-disable-line react-hooks/exhaustive-deps
   );
   // 構成が同じなら（画面を離れて戻ってきた等）再生位置を保つための署名。
   // 署名には「どの問題をどの順で読むか」を決める条件だけを入れる。読み方だけの設定（聞くだけ／自分で答える・
@@ -2227,7 +2257,7 @@ export default function AudioMode({
     // 2周・箱の段・新しい問題を等速で読む時は、設定の速さと実際の速さが違うので数えない
     const overridden = rec.twoPass || newSlowdownOn || trackActive?.kind === 'box';
     if (consecutive && snap.playing && !outputModeOn && !voiceAnswerOn && !overridden) {
-      const next = nextAudioPace(audioPace, (now - m.at) / 1000, (spokenRate < rate ? Math.min(effectiveRateOf(rate), 2) : effectiveRateOf(rate)));
+      const next = nextAudioPace(audioPace, (now - m.at) / 1000 / readTimes, (spokenRate < rate ? Math.min(effectiveRateOf(rate), 2) : effectiveRateOf(rate)));
       if (next && next !== audioPace) { setAudioPace(next); saveAudioPace(next); }
     }
     paceMarkRef.current = { seq: snap.completedSeq, at: now, index: snap.index };
@@ -2743,7 +2773,8 @@ export default function AudioMode({
 
   // B3・B4：GAPに入った時刻を覚える（答えるまでの反応時間の計測開始点）。
   useEffect(() => {
-    if (phase === PHASES.GAP && prevPhaseForLatencyRef.current !== PHASES.GAP) gapEnteredAtRef.current = Date.now();
+    // 2回目の考える間では測り直さない（答えるまでの時間は1回目で測る）
+    if (phase === PHASES.GAP && prevPhaseForLatencyRef.current !== PHASES.GAP && (snap.pass || 1) !== 2) gapEnteredAtRef.current = Date.now();
     prevPhaseForLatencyRef.current = phase;
   }, [phase]);
   // 🔔 考える時間（間）の前後に短い合図音（#8）
@@ -2765,6 +2796,8 @@ export default function AudioMode({
   // 「全部できた」（新規#9）は残りをまとめて○にしてそこで終える。
   useEffect(() => {
     if (!voiceControlOn || !current || phase !== PHASES.ANSWER) return;
+    // 2回続けて読む時は、2回目の答えのあとに1度だけ聞く（1回目でも聞くと同じ問題で2回聞き取りが始まる）
+    if (readTimes === 2 && currentItem && !REPEAT_SKIP_KINDS.includes(currentItem.kind) && (snap.pass || 1) !== 2) return;
     // 盲目の受験生からの改善提案#4：既存の合図音（beepOn、フェーズ切り替え用）とは別に、
     // 「今、聞いている最中」であることをはっきり伝える専用の合図音（高い二連音）を鳴らす。
     // 声コマンド自体が明示的なオプトインの機能なので、この合図はbeepOnの設定に関わらず鳴らす。
@@ -2798,7 +2831,7 @@ export default function AudioMode({
     });
     return () => handle?.stop?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, voiceControlOn, current?.id]);
+  }, [phase, voiceControlOn, current?.id, snap.pass, readTimes]);
 
   // C5〜C7：声で解答モード。GAP（考え中）に入った瞬間に一度だけ聞き取り、正解語と突き合わせる。
   // 一致した時だけ自動で○（かつ一言「正解です」と読む）。聞き取れない・一致しない時は
@@ -2806,6 +2839,7 @@ export default function AudioMode({
   // （false negativeの誤判定による不公平な自動✕を避けるための、意図的な非対称設計）。
   useEffect(() => {
     if (!voiceAnswerOn || !current || phase !== PHASES.GAP || currentItem?.kind !== 'question') return;
+    if ((snap.pass || 1) === 2) return; // 2回目は聞いて確かめるだけ
     // エンジンが実際に答えを待ち始めてから聞く（「答えは？思い出してみよう」を読んでいる間に聞き始めると、
     // 自分の読み上げを拾ったり、待ち始める前に結果が出て解除が空振りし止まったままになっていた）
     if (!snap.waitingManual) return;
@@ -2883,7 +2917,7 @@ export default function AudioMode({
     doListen(false);
     return () => { stopped = true; try { activeHandle?.stop?.(); } catch (e) { /* noop */ } };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, voiceAnswerOn, current?.id, snap.waitingManual]);
+  }, [phase, voiceAnswerOn, current?.id, snap.waitingManual, snap.pass]);
   // 考え中に「声で解答」を切った時は、解答待ちで止まったままにしない（そのまま答え合わせへ進める）
   useEffect(() => {
     if (!voiceAnswerOn && !outputModeOn) engine.resumeManual();
@@ -3297,7 +3331,7 @@ export default function AudioMode({
   //   同じ逆算式を使い、まだ解いていない問題だけから即座に始める（検索・設定を一切経由しない）。
   const startQuickMinute = (min) => {
     rebuildStop();
-    const perItem = audioSecPerItem({ rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace });
+    const perItem = (readTimes * audioSecPerItem({ rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }));
     const count = Math.max(1, Math.round((min * 60) / perItem));
     setMode(0);
     setSource('filter');
@@ -4089,7 +4123,7 @@ export default function AudioMode({
           onReviewOnly={setReviewOnlyToday}
           lastEyeAt={lastEyeAt}
           lastFullExamAt={lastFullExamAt}
-          secPerItem={estimateAudioSeconds(1, { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace })}
+          secPerItem={(readTimes * estimateAudioSeconds(1, { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }))}
           measured={!!(audioPace && audioPace.n >= 5)}
           onEye={(target) => { updateRec({ lastEyeAt: Date.now() }); onNavigate && onNavigate(target); }}
         />
@@ -4783,6 +4817,7 @@ export default function AudioMode({
               {phase === PHASES.GAP && '考え中'}
               {phase === PHASES.ANSWER && '正解と解説'}
               {phase === PHASES.NOTE && 'まとめ'}
+              {readTimes === 2 && (snap.pass || 1) === 2 && '・2回目'}
             </div>
             {currentItem?.keyword && <div className="now-keyword">🔗 {currentItem.keyword}</div>}
             {/* 学習(10・60・300・900)の.sess-topbarと同じく、flexboxで分けて折り返しても
@@ -4796,6 +4831,7 @@ export default function AudioMode({
                 {phase === PHASES.GAP && '……考え中……'}
                 {phase === PHASES.ANSWER && (currentItem?.kind === 'flashcard' ? '意味・要点' : '正解・解説')}
                 {phase === PHASES.NOTE && (currentItem?.kind === 'summary' ? 'まとめ' : 'つながり')}
+                {(snap.pass || 1) === 2 && '（2回目）'}
               </span>
               <span className="player-topbar-stats">
                 <span className="now-index">{index + 1} / {total}</span>
@@ -5087,6 +5123,11 @@ export default function AudioMode({
             <div className="chip-row player-style-row" role="group" aria-label="再生スタイル">
               <button className={`chip ${!outputModeOn ? 'active' : ''}`} onClick={() => changeOutputMode(false)}>📻 聞くだけ</button>
               <button className={`chip ${outputModeOn ? 'active' : ''}`} onClick={() => changeOutputMode(true)}>✋ 自分で答える</button>
+            </div>
+            {/* 1問を何回読んでから次へ進むか（1回／2回続けて）。読み方だけの設定なので、途中で変えても今の位置のまま次の問題から効く */}
+            <div className="chip-row player-repeat-row" role="group" aria-label="1問を読む回数">
+              <button className={`chip ${readTimes === 1 ? 'active' : ''}`} aria-pressed={readTimes === 1} onClick={() => { if (readTimes !== 1) { updateSettings({ audioReadTimes: 1 }); onToast?.('1回読んだら次の問題へ進みます（次の問題から）'); } }}>1️⃣ 1回で次へ</button>
+              <button className={`chip ${readTimes === 2 ? 'active' : ''}`} aria-pressed={readTimes === 2} onClick={() => { if (readTimes !== 2) { updateSettings({ audioReadTimes: 2 }); onToast?.('2回続けて読んでから次の問題へ進みます（次の問題から）'); } }}>2️⃣ 2回続けて次へ</button>
             </div>
             {/* 速さもプレーヤーの中で変える（以前は「詳細設定」を開いた奥にしか無く、聞きながら変えられなかった）。
                 変えた速さは次に読む文から効く。 */}
@@ -5530,7 +5571,7 @@ export default function AudioMode({
                 <label className="section-label" style={{ marginTop: 6 }}>今回はどれだけ読みますか？（所要時間は目安）</label>
                 <div className="sess-targets">
                   {SESSION_TARGETS.map((t) => {
-                    const estSec = estimateAudioSeconds(Math.min(t, n), { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace });
+                    const estSec = (readTimes * estimateAudioSeconds(Math.min(t, n), { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }));
                     return (
                       <button
                         key={t}
@@ -5549,7 +5590,7 @@ export default function AudioMode({
                   >
                     <span className="sess-target-n">すべて</span>
                     <span className="sess-target-l">{n}問</span>
-                    <span className="sess-target-est">{formatEstimateMinutes(estimateAudioSeconds(n, { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }))}</span>
+                    <span className="sess-target-est">{formatEstimateMinutes(readTimes * estimateAudioSeconds(n, { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }))}</span>
                   </button>
                 </div>
                 {/* 新規#4：時間から件数を逆算して選ぶ（今の再生速度・間の設定から見積もる） */}
@@ -5561,7 +5602,7 @@ export default function AudioMode({
                         key={min}
                         className="chip"
                         onClick={() => {
-                          const perItem = audioSecPerItem({ rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace });
+                          const perItem = (readTimes * audioSecPerItem({ rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }));
                           const count = Math.max(1, Math.min(n, Math.round((min * 60) / perItem)));
                           changeReviewTarget(count);
                         }}
@@ -5869,7 +5910,7 @@ export default function AudioMode({
           updateSettings={updateSettings}
           mood={mood}
           onStart={startAudioBufferPlan}
-          secPerQuestion={audioSecPerItem({ rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace })}
+          secPerQuestion={(readTimes * audioSecPerItem({ rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }))}
           paceNote={audioPace && (audioPace.n || 0) >= PACE_MIN_SAMPLES ? 'これまで実際に聞いたペース' : '読み上げの速さと間の秒数'}
           startDisabled={(source === 'filter' ? filteredPool.length : questions.length) === 0}
           onToast={onToast}
@@ -5913,7 +5954,7 @@ export default function AudioMode({
                 <label className="section-label" style={{ marginTop: 0 }}>今回はどれだけ読みますか？</label>
                 <div className="sess-targets">
                   {SESSION_TARGETS.map((t) => {
-                    const estSec = estimateAudioSeconds(Math.min(t, n), { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace });
+                    const estSec = (readTimes * estimateAudioSeconds(Math.min(t, n), { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }));
                     return (
                       <button
                         key={t}
@@ -5932,7 +5973,7 @@ export default function AudioMode({
                   >
                     <span className="sess-target-n">すべて</span>
                     <span className="sess-target-l">{n}問</span>
-                    <span className="sess-target-est">{formatEstimateMinutes(estimateAudioSeconds(n, { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }))}</span>
+                    <span className="sess-target-est">{formatEstimateMinutes(readTimes * estimateAudioSeconds(n, { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }))}</span>
                   </button>
                 </div>
                 {reviewTarget && reviewTarget > n && (

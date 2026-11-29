@@ -238,6 +238,7 @@ export function load(newPlan, { sig = null, startIndex = 0 } = {}) {
     index: i,
     display: plan[i]?.display || null,
     phase: 'question',
+    pass: 1,
     started: false,
     finished: false,
     backgroundStopped: false,
@@ -248,7 +249,8 @@ async function playOne(item, signal) {
   const steps = item?.steps || [];
   for (const step of steps) {
     if (signal.aborted) return;
-    if (step.phase) emit({ phase: step.phase });
+    // pass：2回続けて読む時の何回目か（1回目は省略＝1）。画面と声の聞き取りが、どちらの回かで動きを変える
+    if (step.phase) emit({ phase: step.phase, pass: step.pass || 1 });
     if (step.say) {
       // 1つの読み上げが失敗しても（音声エンジンの一時的なエラー・通信の失敗など）、そこで
       // 全体を止めない。以前は1回のエラーで再生のループごと抜け、画面は「再生中」のまま
