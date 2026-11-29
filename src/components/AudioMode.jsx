@@ -503,6 +503,13 @@ export default function AudioMode({
   };
   // 「まだ解いていない問題だけ」（検索フィルタ側に件数チップを使い回す）
   const [newOnly, setNewOnly] = useState(false);
+  // ○の見直し／○の高速回転・本番想定・就寝前まとめの音声セッション中かどうか。recordAnswerのsource・
+  //   見直し時の自動メモ・読み上げの最初の案内の題に使う。startMaruAudio等が設定し、他の開始経路でnullに戻す。
+  const audioSessionKindRef = useRef(null);
+  // 派生#41：直前（または今）のセッションが「◯分だけ」ミニセッションなら、その分数を保持する。
+  //   完了画面の「もう5分だけ続ける」ボタン用。startQuickMinuteが設定し、他の明示的な
+  //   セッション開始経路（audioSessionKindRefと同じ場所）でnullに戻す。
+  const quickMinuteActiveRef = useRef(null);
   // 忘却リスクを「しきい値以上」ではなく「リスク上位◯件」で選ぶ時の件数（nullなら未使用）
   const [riskTopN, setRiskTopN] = useState(null);
   // ⚡ 問題文を省略し、正解と一言解説だけを素早く読む（ケアレスミス向けの超高速モード）
@@ -1442,7 +1449,12 @@ export default function AudioMode({
   const canCloze = (q) => q.type !== 'ox' && Array.isArray(q.choices) && !!q.choices[q.answer] && (q.explanation || '').includes(q.choices[q.answer]);
   const themeTitle = trackActive?.title
     || [filterSubject, filterGenre ? filterGenre.split('｜').pop() : '', filterKeyword].filter(Boolean).join('・')
+    || ({ maruReview: '○の見直し', maruFast: '○の高速回転', mockExam: '本番想定', bedtime: '就寝前まとめ' })[audioSessionKindRef.current]
+    || (quickMinuteActiveRef.current && newOnly && source === 'filter' ? `${quickMinuteActiveRef.current}分だけ・まだ解いていない問題` : '')
+    || (newOnly ? 'まだ解いていない問題' : '')
     || (source === 'review' ? '誤答・△✕' : source === 'all' ? '全科目' : source === 'homework' ? 'あとで調べる' : '音声学習');
+  // 読み上げる時は記号を言葉にする（「△✕」が「△ばつ」と読まれていた）
+  const themeSpoken = themeTitle.replace(/誤答・△✕/g, '間違えた問題');
   const plan = useMemo(() => {
     let items = planBase;
     if (!items.length) return items;
@@ -1452,7 +1464,7 @@ export default function AudioMode({
     if (rec.earChoices) items = rs.flagEarChoices(items, isFourChoice);
     if (trackActive?.kind === 'box') items = items.map((it) => (it.q ? { ...it, boxStage: rs.boxStageOf(recBox, it.q.id) } : it));
     if (rec.twoPass) items = rs.twoPass(items);
-    if (rec.themeIntro && qn > 0) items = [{ kind: 'intro', text: `${themeTitle}。${qn}問です。答えが聞こえる前に、頭の中で答えてみましょう。` }, ...items];
+    if (rec.themeIntro && qn > 0) items = [{ kind: 'intro', text: `${themeSpoken}。${qn}問です。答えが聞こえる前に、頭の中で答えてみましょう。` }, ...items];
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planBase, rec.mixFormats, rec.reappearAll, rec.earChoices, rec.twoPass, rec.themeIntro, trackActive, themeTitle, siblingOf]);
@@ -2156,7 +2168,9 @@ export default function AudioMode({
   useEffect(() => {
     // 取り残された飛び先（4秒たっても絞り込みがそろわなかったもの）は、ここで捨てる
     if (pendingJumpRef.current && Date.now() - pendingJumpRef.current.at > 4000) pendingJumpRef.current = null;
-    if (!audioReady || !snap.playing || pendingJumpRef.current) return;
+    // 一時停止中でも、聞き始めた束の中で位置を動かした（⏭・バー・区切り）時は残す（以前は再生中だけで、
+    // 止めたまま移動すると下部バーの「続きから」が古い位置のままだった）。束を選び直しただけ（started=false）では残さない。
+    if (!audioReady || !(snap.playing || snap.started) || pendingJumpRef.current) return;
     if (mode !== 0 || (source !== 'filter' && source !== 'all') || builtPlan.length === 0) return;
     const d = snap.display;
     const q = d?.q;
@@ -2171,7 +2185,7 @@ export default function AudioMode({
       at: Date.now(),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [snap.index, snap.playing, audioReady, builtPlan.length, mode, source, filterSubject, filterGenre, filterKeyword, filterRound]);
+  }, [snap.index, snap.playing, snap.started, audioReady, builtPlan.length, mode, source, filterSubject, filterGenre, filterKeyword, filterRound]);
   // 最後まで聞き終えたら、その履歴に「聞き終えた」印を付ける（次は最初から始める）
   useEffect(() => {
     if (!snap.finished || !audioReady || pendingJumpRef.current) return;
@@ -3711,11 +3725,7 @@ export default function AudioMode({
   //   同じ考え方）。recordAnswerのsource（'maru-review'）・見直し時の自動メモ印付けに使う。
   //   startMaruAudioが設定し、他の明示的なセッション開始経路（科目/条件の変更・バッファ開始）で
   //   nullに戻す（これらの開始直後はもう○の見直しではないため）。
-  const audioSessionKindRef = useRef(null);
-  // 派生#41：直前（または今）のセッションが「◯分だけ」ミニセッションなら、その分数を保持する。
-  //   完了画面の「もう5分だけ続ける」ボタン用。startQuickMinuteが設定し、他の明示的な
-  //   セッション開始経路（audioSessionKindRefと同じ場所）でnullに戻す。
-  const quickMinuteActiveRef = useRef(null);
+  // （audioSessionKindRef・quickMinuteActiveRefは、読み上げの最初の案内の題にも使うので上の方で宣言している）
   // planは自己採点でsrsが変わるたびに再計算される（srsが依存配列にあるため）が、問題の構成・
   // 順序そのものは変わらないことが大半なので、参照ではなく内容（id列）で比較する
   // （参照で比較すると、1問採点するたびにガードがリセットされ、二重記録防止が機能しなくなる）。
@@ -5152,6 +5162,7 @@ export default function AudioMode({
               <button className={`chip ${!readExplanation ? 'active' : ''}`} aria-pressed={!readExplanation} aria-label="解説を読まない" onClick={() => { if (readExplanation) { updateSettings({ audioReadExplanation: false }); onToast?.('解説は読まず、正解だけ読んで次へ進みます。解説は画面に出ます（次の問題から）'); } }}>⏩ 読まない</button>
             </div>
             {(pureRecallOn && readChoices) && <div className="hint">完全想起モードの間は、選択肢を読まない設定になります。</div>}
+            {mode === 6 && <div className="hint">いまの読み方（選択肢読み上げ→解答）は、この切り替えに関係なく選択肢を読みます。</div>}
             {/* 速さもプレーヤーの中で変える（以前は「詳細設定」を開いた奥にしか無く、聞きながら変えられなかった）。
                 変えた速さは次に読む文から効く。 */}
             <div className="chip-row player-speed-row" role="group" aria-label="読み上げの速さ">

@@ -3,6 +3,16 @@ import featureRegistry from '../data/featureRegistry.js';
 
 // 全機能一覧：featureRegistry.js を検索・カテゴリ絞り込みつきで一覧表示する。
 // 「機能が多すぎて自分でも把握しきれない」を防ぐための、単一の正となる機能台帳。
+// 説明文に残っている内部のファイル名（Quiz.jsx など）は画面には出さない（読む人には意味が無く、長い英字で横にはみ出していた）
+const FILE_RE = '[A-Za-z0-9_]+\\.(?:jsx|mjs|js)';
+function plainDesc(d = '') {
+  return d
+    .replace(new RegExp(FILE_RE + '（([^（）]+)）', 'g'), '$1')
+    .replace(new RegExp('[（(][^（）()]*' + FILE_RE + '[^（）()]*[）)]', 'g'), '')
+    .replace(new RegExp(FILE_RE + '(?:の|が|は|を|に|と|で)?', 'g'), '')
+    .replace(/（\s*）/g, '');
+}
+
 export default function FeatureIndex({ onNavigate }) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
@@ -90,7 +100,7 @@ export default function FeatureIndex({ onNavigate }) {
                     {f.title}
                     {f.sub && <span className="inline-note"> （画面内の機能）</span>}
                   </span>
-                  <div className="li-stat">{f.desc}</div>
+                  <div className="li-stat" style={{ overflowWrap: 'anywhere' }}>{plainDesc(f.desc)}</div>
                 </span>
               </button>
             ))}
