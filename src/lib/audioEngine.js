@@ -249,7 +249,7 @@ async function playOne(item, signal) {
       try {
         if (settings.cloneVoice?.apiKey && settings.cloneVoice?.voiceId) {
           try {
-            await speakCloned(step.say, { apiKey: settings.cloneVoice.apiKey, voiceId: settings.cloneVoice.voiceId, signal });
+            await speakCloned(step.say, { apiKey: settings.cloneVoice.apiKey, voiceId: settings.cloneVoice.voiceId, signal, rate: step.rate ?? settings.rate });
           } catch (e) {
             if (e?.name === 'AbortError') throw e;
             // クローン音声が使えない時は、端末の声で読む

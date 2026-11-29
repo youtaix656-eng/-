@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { importFile, exportCsv, exportJson, dedupeAgainst } from '../lib/importer.js';
 import { canNativeSaveFile, isNativeApp, nativeRequestNotifyPermission } from '../lib/nativeBridge.js';
 import { flushNow } from '../lib/storage.js';
-import { loadVoices, speak, cancelSpeech, isSpeechSupported, nativeTts } from '../lib/speech.js';
+import { loadVoices, speak, cancelSpeech, isSpeechSupported, nativeTts, MIN_SPEECH_RATE, MAX_SPEECH_RATE, clampSpeechRate } from '../lib/speech.js';
 import {
   validateEmail,
   validatePassword,
@@ -697,13 +697,13 @@ export default function Settings({ store, onToast, onOpenOcr, importText, onCons
             <input
               id="settings-speech-rate"
               type="range"
-              min="0.5"
-              max="2"
+              min={MIN_SPEECH_RATE}
+              max={MAX_SPEECH_RATE}
               step="0.05"
-              value={Number(settings.speechRate) || 1}
-              onChange={(e) => updateSettings({ speechRate: Number(e.target.value) })}
+              value={clampSpeechRate(settings.speechRate)}
+              onChange={(e) => updateSettings({ speechRate: clampSpeechRate(e.target.value) })}
             />
-            <span className="range-val">{(Number(settings.speechRate) || 1).toFixed(2)}×</span>
+            <span className="range-val">{clampSpeechRate(settings.speechRate).toFixed(2)}×</span>
           </div>
         </div>
 

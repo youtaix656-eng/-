@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { isSpeechSupported, loadVoices, speak, cancelSpeech, nativeTtsProblem, openNativeTtsSettings } from '../lib/speech.js';
+import { isSpeechSupported, loadVoices, speak, cancelSpeech, nativeTtsProblem, openNativeTtsSettings, MIN_SPEECH_RATE, MAX_SPEECH_RATE, clampSpeechRate, browserSpeechRateCapped } from '../lib/speech.js';
 import * as storage from '../lib/storage.js';
 import * as engine from '../lib/audioEngine.js';
 import { useAudioEngine } from '../lib/audioEngine.js';
@@ -187,7 +187,9 @@ const AUTO_FIRST_TARGET = 60;
 // 閉じて開き直した時に、読み方ごと戻せる読み上げの種類（同じ条件で同じ並びを作り直せるもの）
 const RESTORABLE_SOURCES = ['all', 'filter', 'tagged', 'keyword', 'daily', 'weak'];
 // プレーヤーの中に出す速さ（詳細設定の再生速度と同じ値を使う）
-const PLAYER_RATES = [1.0, 1.3, 1.5, 1.75, 2.0];
+const PLAYER_RATES = [1.0, 1.5, 2.0, 2.5, 3.0, 4.0];
+// 速さを細かく変える1段の幅（−／＋ボタン）
+const RATE_STEP = 0.1;
 const ALL_KW = '__all__';
 
 // 設定トグル1行（初心者向けの説明つき）
@@ -1444,7 +1446,16 @@ export default function AudioMode({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planBase, rec.mixFormats, rec.reappearAll, rec.earChoices, rec.twoPass, rec.themeIntro, trackActive, themeTitle, siblingOf]);
 
-  const [rate, setRate] = useState(settings.speechRate);
+  const [rate, setRate] = useState(() => clampSpeechRate(settings.speechRate));
+  // 速さを変える入口は1つ（範囲 0.5〜4倍に収め、保存もここで）
+  // ブラウザの声が2倍より速く読めずに2倍へ落とした時、その場で知らせる（描き直しを待たない）
+  const [rateCapped, setRateCapped] = useState(() => !!browserSpeechRateCapped());
+  useEffect(() => {
+    const on = () => { setRateCapped(true); onToast?.('この声は2倍より速く読めないため、2倍で読んでいます'); };
+    window.addEventListener('shinkyu-speech-rate-capped', on);
+    return () => window.removeEventListener('shinkyu-speech-rate-capped', on);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const changeRate = (r) => { const v = clampSpeechRate(r); setRate(v); updateSettings({ speechRate: v }); };
   const rateRef = useRef(rate);
   rateRef.current = rate;
   // 歩いている間は少しゆっくり読む（歩行検知）。速度を設定し直す所はすべてこれを通す
@@ -1788,7 +1799,7 @@ export default function AudioMode({
     if (item.boxStage != null) { const b = rs.BOX_STAGES[item.boxStage]; return { rate: b.rate, gap: b.gap }; }
     if (!rec.twoPass || !item.q) return null;
     const base = Math.min(rate, 1);
-    return item.pass === 2 ? { rate: Math.min(2, base * 1.25), gap: 2.5 } : { rate: base, gap: 5 };
+    return item.pass === 2 ? { rate: Math.min(MAX_SPEECH_RATE, base * 1.25), gap: 2.5 } : { rate: base, gap: 5 };
   };
   const withPace = (steps, item) => {
     const p = paceOf(item);
@@ -2349,7 +2360,7 @@ export default function AudioMode({
 
   // 設定画面で変えた速度・間をこの画面にも反映する。再生中は画面を閉じても残るので、
   // 以前は設定画面で変えても、ここで▶を押した瞬間に古い値で設定を書き戻していた。
-  useEffect(() => { const v = Number(settings.speechRate); if (v && v !== rateRef.current) setRate(v); }, [settings.speechRate]);
+  useEffect(() => { const v = clampSpeechRate(settings.speechRate); if (v && v !== rateRef.current) setRate(v); }, [settings.speechRate]);
   useEffect(() => { if (Number.isFinite(settings.gapSeconds)) setGap(settings.gapSeconds); }, [settings.gapSeconds]);
   useEffect(() => { if (Number.isFinite(settings.nextGapSeconds)) setNextGap(settings.nextGapSeconds); }, [settings.nextGapSeconds]);
   // 再生設定をエンジンへ反映（再生中でも即時）
@@ -3929,7 +3940,7 @@ export default function AudioMode({
     );
   }
 
-  const rateOptions = [0.7, 0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0];
+  const rateOptions = [0.7, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0];
   const sleepOptions = [0, 5, 10, 15, 20, 30];
   const kwLike = source === 'keyword' || source === 'daily' || source === 'weak';
   const goalOptions = [0, 10, 30, 60, 100];
@@ -5048,12 +5059,20 @@ export default function AudioMode({
                   key={r}
                   className={`chip ${Math.abs(rate - r) < 0.001 ? 'active' : ''}`}
                   aria-label={`速さ ${r}倍`}
-                  onClick={() => { setRate(r); updateSettings({ speechRate: r }); }}
+                  onClick={() => changeRate(r)}
                 >
                   {r}×
                 </button>
               ))}
             </div>
+            <div className="player-speed-fine" role="group" aria-label="速さを細かく変える">
+              <button className="chip" aria-label="速さを0.1下げる" disabled={rate <= MIN_SPEECH_RATE} onClick={() => changeRate(rate - RATE_STEP)}>−</button>
+              <span className="player-speed-val" aria-live="polite">{rate.toFixed(2)}×</span>
+              <button className="chip" aria-label="速さを0.1上げる" disabled={rate >= MAX_SPEECH_RATE} onClick={() => changeRate(rate + RATE_STEP)}>＋</button>
+            </div>
+            {rate > 2 && rateCapped && (
+              <p className="hint" style={{ margin: '4px 0 0' }}>この声は2倍より速く読めなかったため、2倍で読んでいます（声を変えると速くできることがあります）。</p>
+            )}
 
             <div className="player-controls">
               {total > 1 && (
@@ -5607,7 +5626,7 @@ export default function AudioMode({
               <button className="btn sm" onClick={() => onNavigate && onNavigate('exam')}>📝 模試（文字）を開く</button>
               <button
                 className="btn sm"
-                onClick={() => { setRate((r) => Math.max(r, 1.5)); onToast?.('⏩ 倍速（1.5倍以上）の総復習に切り替えました'); }}
+                onClick={() => { changeRate(Math.max(rateRef.current || 1, 1.5)); onToast?.('⏩ 倍速（1.5倍以上）の総復習に切り替えました'); }}
               >
                 ⏩ 倍速の総復習に切り替える
               </button>
@@ -6353,12 +6372,25 @@ export default function AudioMode({
                   <button
                     key={r}
                     className={`chip ${Math.abs(rate - r) < 0.001 ? 'active' : ''}`}
-                    onClick={() => { setRate(r); updateSettings({ speechRate: r }); }}
+                    onClick={() => changeRate(r)}
                   >
                     {r.toFixed(2)}×
                   </button>
                 ))}
               </div>
+              <div className="range-row">
+                <input
+                  type="range"
+                  aria-label="再生速度"
+                  min={MIN_SPEECH_RATE}
+                  max={MAX_SPEECH_RATE}
+                  step="0.05"
+                  value={rate}
+                  onChange={(e) => changeRate(Number(e.target.value))}
+                />
+                <span className="range-val">{rate.toFixed(2)}×</span>
+              </div>
+              <div className="hint">0.5倍〜4倍まで、0.05刻みで変えられます。速くするほど聞き取りにくくなるので、少しずつ上げるのがおすすめです。</div>
             </div>
             <div className="field" style={{ marginBottom: 0 }}>
               <label>問題文と正解の「間」（秒）</label>

@@ -148,9 +148,35 @@ function speakOneNative(p, text, { rate, pitch, volume, signal }) {
 }
 
 // 1つの発話を読み上げる（内部用）。onend が来ないまま止まった時の見張りつき。
-function speakOne(text, { rate, pitch, volume, voice, signal }) {
+// 読み上げの速さの範囲（設定画面・プレーヤー・音声学習で共用する単一の正）。
+export const MIN_SPEECH_RATE = 0.5;
+export const MAX_SPEECH_RATE = 4;
+export function clampSpeechRate(r) {
+  const n = Number(r);
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  return Math.round(Math.max(MIN_SPEECH_RATE, Math.min(MAX_SPEECH_RATE, n)) * 100) / 100;
+}
+// ブラウザのネットの声（Chrome の Google の声など）は2倍を超える速さで失敗することがある。
+// 一度でも失敗したら、この起動の間は2倍までに抑えて読み直す（黙って全部飛ばさない）。
+let browserRateCap = null;
+export function browserSpeechRateCapped() { return browserRateCap; }
+
+function speakOne(text, opts) {
   const p = nativeTts();
-  if (p) return speakOneNative(p, text, { rate, pitch, volume, signal });
+  if (p) return speakOneNative(p, text, { ...opts, rate: clampSpeechRate(opts.rate) });
+  const want = clampSpeechRate(opts.rate);
+  const rate = browserRateCap ? Math.min(want, browserRateCap) : want;
+  return speakOneBrowser(text, { ...opts, rate }).catch((e) => {
+    if (rate > 2 && e && e.name !== 'AbortError') {
+      browserRateCap = 2;
+      try { window.dispatchEvent(new Event('shinkyu-speech-rate-capped')); } catch (err) { /* noop */ }
+      return speakOneBrowser(text, { ...opts, rate: 2 });
+    }
+    throw e;
+  });
+}
+
+function speakOneBrowser(text, { rate, pitch, volume, voice, signal }) {
   return new Promise((resolve, reject) => {
     const synth = window.speechSynthesis;
     const u = new SpeechSynthesisUtterance(text);
@@ -253,7 +279,7 @@ function ensureCloneAudioEl() {
   return cloneAudioEl;
 }
 
-export async function speakCloned(text, { apiKey, voiceId, modelId, signal } = {}) {
+export async function speakCloned(text, { apiKey, voiceId, modelId, signal, rate = 1 } = {}) {
   if (!text || !text.trim()) return;
   if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
   const blob = await synthesizeSpeech({ apiKey, voiceId, text, modelId });
@@ -288,6 +314,8 @@ export async function speakCloned(text, { apiKey, voiceId, modelId, signal } = {
       signal.addEventListener('abort', onAbort);
     }
     audio.src = url;
+    // 速さの設定をクローン音声にも効かせる（以前は速さを変えても等速のままだった）
+    try { audio.playbackRate = clampSpeechRate(rate); audio.preservesPitch = true; } catch (e) { /* noop */ }
     audio.play().catch((e) => finish(reject, e));
   });
 }

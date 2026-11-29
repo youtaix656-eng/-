@@ -4154,3 +4154,6 @@ code.block {
 .rec-later-text { flex: 1 1 10em; font-size: 13px; }
 .rec-later-btns { display: flex; gap: 4px; }
 .rec-later-btns .sg-btn { min-width: 40px; padding: 6px 8px; }
+.player .player-speed-fine { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 4px 0 0; }
+.player .player-speed-fine .chip { min-width: 40px; min-height: 32px; font-size: 16px; padding: 2px 10px; }
+.player .player-speed-val { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 52px; text-align: center; }
