@@ -30,7 +30,14 @@ let state = {
 };
 
 let plan = []; // [{ steps:[{phase, say?, wait?(ms), waitGap?:true|'cap2'}], display }]
-const settings = { rate: 1, pitch: 1, volume: 1, gapSeconds: 2, nextGapSeconds: 1, voice: null, loop: false, cloneVoice: null, wakeLockEnabled: true };
+const settings = { rate: 1, pitch: 1, volume: 1, gapSeconds: 2, nextGapSeconds: 1, voice: null, loop: false, cloneVoice: null, wakeLockEnabled: true, gapFollowRate: false };
+// 倍速に合わせて「間」も縮める（既定オフ）。3倍・4倍で読み上げだけ速くても、間が等速のままだと
+// 全体はほとんど速くならない。縮めても0.3秒より短くはしない（考える間が無くなるため）。
+function scaledMs(ms) {
+  const r = Number(settings.rate) || 1;
+  if (!settings.gapFollowRate || r <= 1 || !(ms > 0)) return ms;
+  return Math.max(Math.min(ms, 300), Math.round(ms / Math.min(r, 4)));
+}
 // cloneVoice: { apiKey, voiceId } | null。設定されていればブラウザのspeechSynthesisの
 // 代わりにボイスクローン（BYOK・ElevenLabs）で読み上げる（AudioMode.jsxのトグルで切替）。
 
@@ -280,14 +287,14 @@ async function playOne(item, signal) {
       beep(1, typeof step.tone === 'number' ? step.tone : 740, 60);
       await wait(typeof step.tone === 'number' ? 350 : 450, signal);
     }
-    if (step.wait) await wait(step.wait, signal);
+    if (step.wait) await wait(scaledMs(step.wait), signal);
     if (step.waitGap) {
       // A2：数値を渡した時は、個人の解答ペースから計算した秒数をそのまま使う
       // （設定のgapSecondsを上書きする1ステップだけの指定。既存のtrue/'cap2'と共存する）。
       const g = typeof step.waitGap === 'number'
         ? step.waitGap
         : (step.waitGap === 'cap2' ? Math.min(settings.gapSeconds, 2) : settings.gapSeconds);
-      await wait(g * 1000, signal);
+      await wait(scaledMs(g * 1000), signal);
     }
     // アウトプットモード：自動タイマーでは進めず、「解答を見る」（resumeManual）が
     // 押されるまでここで待つ（止めた・スキップした時は中断扱いで即解除する）。
@@ -305,7 +312,7 @@ async function playOne(item, signal) {
       emit({ waitingManual: false });
     }
     // 解答・解説を読み終えてから次の問題へ移るまでの間（規定の時間で自動的に次へ進む）。
-    if (step.waitNextGap) await wait(settings.nextGapSeconds * 1000, signal);
+    if (step.waitNextGap) await wait(scaledMs(settings.nextGapSeconds * 1000), signal);
   }
 }
 

@@ -774,7 +774,7 @@ export default function Settings({ store, onToast, onOpenOcr, importText, onCons
               )}
               {voices.map((v) => (
                 <option key={v.voiceURI} value={v.voiceURI}>
-                  {v.name}
+                  {v.name}{v.localService === false ? '（ネットの声・2倍より速くならないことがある）' : '（端末内の声）'}
                 </option>
               ))}
             </select>

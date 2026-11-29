@@ -260,7 +260,10 @@ export async function speak(text, { rate = 1, pitch = 1, volume = 1, voice = nul
   if (!isSpeechSupported()) throw new Error('speechSynthesis 未対応');
   if (!text || !text.trim()) return;
   // 端末の読み上げ（アプリ版）は長い文でも途中で打ち切らないので、大きめに区切る（区切りの間の小さな途切れを減らす）
-  for (const chunk of splitForSpeech(text, nativeTts() ? NATIVE_CHUNK_MAX : SPEECH_CHUNK_MAX)) {
+  // 速く読む時は1回に読む量を増やす（区切りの小さな途切れが速さのぶん目立つため）。
+  // 120字は等速で約15秒ぶん。ブラウザが長い発話を途中で切る時間はおおむね変わらないので、速さに比例させる。
+  const browserMax = Math.round(SPEECH_CHUNK_MAX * Math.max(1, Math.min(3, clampSpeechRate(rate))));
+  for (const chunk of splitForSpeech(text, nativeTts() ? NATIVE_CHUNK_MAX : browserMax)) {
     if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
     const r = await speakOne(chunk, { rate, pitch, volume, voice, signal });
     // 止められた（cancelSpeech・別の読み上げに割り込まれた）時は、残りの区切りを読まない。

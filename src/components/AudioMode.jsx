@@ -1483,6 +1483,10 @@ export default function AudioMode({
   // 所要時間の目安などは、実際に読んでいる速さで数える（この声を2倍に抑えている時は2倍）。
   // 声を変えたら抑えは外れる（別の声なら2倍を超えて読めることがある）
   const spokenRate = rateCapped && speechRateCapFor(selectedVoice()) ? Math.min(rate, 2) : rate;
+  // 目安の計算も、間を速さに合わせて短くしている時はその分を反映する（audioEngine.js の scaledMs と同じ考え方）
+  const gapDiv = settings.audioGapFollowRate && spokenRate > 1 ? Math.min(spokenRate, 4) : 1;
+  const estGap = Math.max(Math.min(gap, 0.3), gap / gapDiv);
+  const estNextGap = Math.max(Math.min(nextGap, 0.3), nextGap / gapDiv);
 
   // 声のプリセット（女性3・男性3）を選ぶ。端末の日本語音声＋ピッチ/速度で差をつける。
   const pickVoicePreset = (preset) => {
@@ -2373,6 +2377,7 @@ export default function AudioMode({
   useEffect(() => { engine.configure({ gapSeconds: gap }); }, [gap]);
   useEffect(() => { engine.configure({ nextGapSeconds: nextGap }); }, [nextGap]);
   useEffect(() => { engine.configure({ loop }); }, [loop]);
+  useEffect(() => { engine.configure({ gapFollowRate: !!settings.audioGapFollowRate }); }, [settings.audioGapFollowRate]);
   // 👂 耳の疲労対策（#29）：30分再生したら音量を少し下げる提案に使う音量（既定100%）。
   useEffect(() => { engine.configure({ volume: ttsVolume }); }, [ttsVolume]);
   // 🔋 Wake Lock（画面点灯の維持）をオフにできる設定（バッテリーを気にする人向け）
@@ -3264,7 +3269,7 @@ export default function AudioMode({
   //   同じ逆算式を使い、まだ解いていない問題だけから即座に始める（検索・設定を一切経由しない）。
   const startQuickMinute = (min) => {
     rebuildStop();
-    const perItem = audioSecPerItem({ rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace });
+    const perItem = audioSecPerItem({ rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace });
     const count = Math.max(1, Math.round((min * 60) / perItem));
     setMode(0);
     setSource('filter');
@@ -4056,7 +4061,7 @@ export default function AudioMode({
           onReviewOnly={setReviewOnlyToday}
           lastEyeAt={lastEyeAt}
           lastFullExamAt={lastFullExamAt}
-          secPerItem={estimateAudioSeconds(1, { rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace })}
+          secPerItem={estimateAudioSeconds(1, { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace })}
           measured={!!(audioPace && audioPace.n >= 5)}
           onEye={(target) => { updateRec({ lastEyeAt: Date.now() }); onNavigate && onNavigate(target); }}
         />
@@ -5075,8 +5080,29 @@ export default function AudioMode({
               <span className="player-speed-val" aria-live="polite">{rate.toFixed(2)}×</span>
               <button className="chip" aria-label="速さを0.1上げる" disabled={rate >= MAX_SPEECH_RATE} onClick={() => changeRate(rate + RATE_STEP)}>＋</button>
             </div>
-            {rate > 2 && spokenRate < rate && (
-              <p className="hint" style={{ margin: '4px 0 0' }}>この声は2倍より速く読めなかったため、2倍で読んでいます（声を変えると速くできることがあります）。</p>
+            {rate > 2 && (() => {
+              // 3倍・4倍を実際に使えるように：ネットの声（Chrome の Google の声など）は2倍で止まる・
+              // 速さが変わらないことがあるので、端末内の日本語の声があればワンタップで切り替えられるようにする
+              const cur = selectedVoice();
+              const net = !!cur && cur.localService === false;
+              const local = voices.find((v) => v.localService !== false && v.voiceURI !== cur?.voiceURI);
+              if (!(spokenRate < rate) && !net) return null;
+              return (
+                <div className="hint" style={{ margin: '4px 0 0' }}>
+                  {spokenRate < rate
+                    ? 'この声は2倍より速く読めなかったため、2倍で読んでいます。'
+                    : 'いまの声はネットの声です。2倍より速くしても速さが変わらないことがあります。'}
+                  {local
+                    ? <button className="chip" style={{ marginLeft: 6 }} onClick={() => { updateSettings({ voiceURI: local.voiceURI, voicePreset: null }); onToast?.(`端末内の声「${local.name}」に切り替えました`); }}>端末内の声に切り替える</button>
+                    : '（この端末には切り替えられる端末内の日本語の声が見つかりませんでした）'}
+                </div>
+              );
+            })()}
+            {rate > 1 && (
+              <label className="hint" style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '4px 0 0' }}>
+                <input type="checkbox" checked={!!settings.audioGapFollowRate} onChange={(e) => updateSettings({ audioGapFollowRate: e.target.checked })} />
+                間も速さに合わせて短くする（{rate.toFixed(2)}倍なら間も約{Math.round(100 / Math.min(rate, 4))}%。0.3秒より短くはしません）
+              </label>
             )}
 
             <div className="player-controls">
@@ -5464,7 +5490,7 @@ export default function AudioMode({
                 <label className="section-label" style={{ marginTop: 6 }}>今回はどれだけ読みますか？（所要時間は目安）</label>
                 <div className="sess-targets">
                   {SESSION_TARGETS.map((t) => {
-                    const estSec = estimateAudioSeconds(Math.min(t, n), { rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace });
+                    const estSec = estimateAudioSeconds(Math.min(t, n), { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace });
                     return (
                       <button
                         key={t}
@@ -5483,7 +5509,7 @@ export default function AudioMode({
                   >
                     <span className="sess-target-n">すべて</span>
                     <span className="sess-target-l">{n}問</span>
-                    <span className="sess-target-est">{formatEstimateMinutes(estimateAudioSeconds(n, { rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace }))}</span>
+                    <span className="sess-target-est">{formatEstimateMinutes(estimateAudioSeconds(n, { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }))}</span>
                   </button>
                 </div>
                 {/* 新規#4：時間から件数を逆算して選ぶ（今の再生速度・間の設定から見積もる） */}
@@ -5495,7 +5521,7 @@ export default function AudioMode({
                         key={min}
                         className="chip"
                         onClick={() => {
-                          const perItem = audioSecPerItem({ rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace });
+                          const perItem = audioSecPerItem({ rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace });
                           const count = Math.max(1, Math.min(n, Math.round((min * 60) / perItem)));
                           changeReviewTarget(count);
                         }}
@@ -5803,7 +5829,7 @@ export default function AudioMode({
           updateSettings={updateSettings}
           mood={mood}
           onStart={startAudioBufferPlan}
-          secPerQuestion={audioSecPerItem({ rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace })}
+          secPerQuestion={audioSecPerItem({ rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace })}
           paceNote={audioPace && (audioPace.n || 0) >= PACE_MIN_SAMPLES ? 'これまで実際に聞いたペース' : '読み上げの速さと間の秒数'}
           startDisabled={(source === 'filter' ? filteredPool.length : questions.length) === 0}
           onToast={onToast}
@@ -5847,7 +5873,7 @@ export default function AudioMode({
                 <label className="section-label" style={{ marginTop: 0 }}>今回はどれだけ読みますか？</label>
                 <div className="sess-targets">
                   {SESSION_TARGETS.map((t) => {
-                    const estSec = estimateAudioSeconds(Math.min(t, n), { rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace });
+                    const estSec = estimateAudioSeconds(Math.min(t, n), { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace });
                     return (
                       <button
                         key={t}
@@ -5866,7 +5892,7 @@ export default function AudioMode({
                   >
                     <span className="sess-target-n">すべて</span>
                     <span className="sess-target-l">{n}問</span>
-                    <span className="sess-target-est">{formatEstimateMinutes(estimateAudioSeconds(n, { rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace }))}</span>
+                    <span className="sess-target-est">{formatEstimateMinutes(estimateAudioSeconds(n, { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }))}</span>
                   </button>
                 </div>
                 {reviewTarget && reviewTarget > n && (
