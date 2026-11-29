@@ -159,16 +159,35 @@ export function clampSpeechRate(r) {
 // ブラウザのネットの声（Chrome の Google の声など）は2倍を超える速さで失敗することがある。
 // 一度でも失敗したら、この起動の間は2倍までに抑えて読み直す（黙って全部飛ばさない）。
 let browserRateCap = null;
+let browserRateCapVoice = null;
 export function browserSpeechRateCapped() { return browserRateCap; }
+// 実際に読んでいる速さ（2倍に抑えている時は2倍）。所要時間の目安・ペースの記録に使う
+export function actualSpeechRate(r) {
+  const v = clampSpeechRate(r);
+  return nativeTts() || !browserRateCap ? v : Math.min(v, browserRateCap);
+}
+// この声を2倍に抑えているか（抑えたのが別の声なら null）
+export function speechRateCapFor(voice) {
+  if (!browserRateCap || nativeTts()) return null;
+  const k = voice ? (voice.voiceURI || voice.name || '') : '';
+  return browserRateCapVoice === k ? browserRateCap : null;
+}
+// 声を変えたら抑えを外す（別の声なら2倍を超えて読めることがある）
+export function resetBrowserSpeechRateCap() { browserRateCap = null; browserRateCapVoice = null; }
 
 function speakOne(text, opts) {
   const p = nativeTts();
   if (p) return speakOneNative(p, text, { ...opts, rate: clampSpeechRate(opts.rate) });
   const want = clampSpeechRate(opts.rate);
+  const voiceKey = opts.voice ? (opts.voice.voiceURI || opts.voice.name || '') : '';
+  // 抑えたあとに別の声で読むなら、抑えを外して試す
+  if (browserRateCap && browserRateCapVoice !== voiceKey) browserRateCap = null;
   const rate = browserRateCap ? Math.min(want, browserRateCap) : want;
   return speakOneBrowser(text, { ...opts, rate }).catch((e) => {
-    if (rate > 2 && e && e.name !== 'AbortError') {
+    // 自動再生の許可が無い（not-allowed）などは速さのせいではないので抑えない
+    if (rate > 2 && e && e.name !== 'AbortError' && !/not-allowed|audio-busy/.test(e.message || '')) {
       browserRateCap = 2;
+      browserRateCapVoice = voiceKey;
       try { window.dispatchEvent(new Event('shinkyu-speech-rate-capped')); } catch (err) { /* noop */ }
       return speakOneBrowser(text, { ...opts, rate: 2 });
     }

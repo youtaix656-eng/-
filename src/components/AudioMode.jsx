@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { isSpeechSupported, loadVoices, speak, cancelSpeech, nativeTtsProblem, openNativeTtsSettings, MIN_SPEECH_RATE, MAX_SPEECH_RATE, clampSpeechRate, browserSpeechRateCapped } from '../lib/speech.js';
+import { isSpeechSupported, loadVoices, speak, cancelSpeech, nativeTtsProblem, openNativeTtsSettings, MIN_SPEECH_RATE, MAX_SPEECH_RATE, clampSpeechRate, browserSpeechRateCapped, speechRateCapFor } from '../lib/speech.js';
 import * as storage from '../lib/storage.js';
 import * as engine from '../lib/audioEngine.js';
 import { useAudioEngine } from '../lib/audioEngine.js';
@@ -1460,7 +1460,7 @@ export default function AudioMode({
   rateRef.current = rate;
   // 歩いている間は少しゆっくり読む（歩行検知）。速度を設定し直す所はすべてこれを通す
   // （以前は速度の変更・▶のたびに歩行中の減速が消えていた）。
-  const effectiveRateOf = (r) => (walkingActiveRef.current ? Math.max(0.7, r * 0.85) : r);
+  const effectiveRateOf = (r) => (walkingActiveRef.current ? clampSpeechRate(Math.min(r, Math.max(0.7, r * 0.85))) : r);
   const [gap, setGap] = useState(settings.gapSeconds);
   // 解答・解説を読み終えてから次の問題へ進むまでの間（秒）。「規定の時間がたったら次へ」の間隔。
   const [nextGap, setNextGap] = useState(settings.nextGapSeconds ?? 1);
@@ -1480,6 +1480,9 @@ export default function AudioMode({
     if (!settings.voiceURI) return voices[0] || null;
     return voices.find((v) => v.voiceURI === settings.voiceURI) || voices[0] || null;
   };
+  // 所要時間の目安などは、実際に読んでいる速さで数える（この声を2倍に抑えている時は2倍）。
+  // 声を変えたら抑えは外れる（別の声なら2倍を超えて読めることがある）
+  const spokenRate = rateCapped && speechRateCapFor(selectedVoice()) ? Math.min(rate, 2) : rate;
 
   // 声のプリセット（女性3・男性3）を選ぶ。端末の日本語音声＋ピッチ/速度で差をつける。
   const pickVoicePreset = (preset) => {
@@ -2189,8 +2192,10 @@ export default function AudioMode({
     if (m.seq === snap.completedSeq) return;
     const now = Date.now();
     const consecutive = m.seq != null && snap.completedSeq === m.seq + 1 && snap.index === m.index + 1;
-    if (consecutive && snap.playing && !outputModeOn && !voiceAnswerOn) {
-      const next = nextAudioPace(audioPace, (now - m.at) / 1000, effectiveRateOf(rate));
+    // 2周・箱の段・新しい問題を等速で読む時は、設定の速さと実際の速さが違うので数えない
+    const overridden = rec.twoPass || newSlowdownOn || trackActive?.kind === 'box';
+    if (consecutive && snap.playing && !outputModeOn && !voiceAnswerOn && !overridden) {
+      const next = nextAudioPace(audioPace, (now - m.at) / 1000, (spokenRate < rate ? Math.min(effectiveRateOf(rate), 2) : effectiveRateOf(rate)));
       if (next && next !== audioPace) { setAudioPace(next); saveAudioPace(next); }
     }
     paceMarkRef.current = { seq: snap.completedSeq, at: now, index: snap.index };
@@ -3259,7 +3264,7 @@ export default function AudioMode({
   //   同じ逆算式を使い、まだ解いていない問題だけから即座に始める（検索・設定を一切経由しない）。
   const startQuickMinute = (min) => {
     rebuildStop();
-    const perItem = audioSecPerItem({ rate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace });
+    const perItem = audioSecPerItem({ rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace });
     const count = Math.max(1, Math.round((min * 60) / perItem));
     setMode(0);
     setSource('filter');
@@ -4051,7 +4056,7 @@ export default function AudioMode({
           onReviewOnly={setReviewOnlyToday}
           lastEyeAt={lastEyeAt}
           lastFullExamAt={lastFullExamAt}
-          secPerItem={estimateAudioSeconds(1, { rate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace })}
+          secPerItem={estimateAudioSeconds(1, { rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace })}
           measured={!!(audioPace && audioPace.n >= 5)}
           onEye={(target) => { updateRec({ lastEyeAt: Date.now() }); onNavigate && onNavigate(target); }}
         />
@@ -5070,7 +5075,7 @@ export default function AudioMode({
               <span className="player-speed-val" aria-live="polite">{rate.toFixed(2)}×</span>
               <button className="chip" aria-label="速さを0.1上げる" disabled={rate >= MAX_SPEECH_RATE} onClick={() => changeRate(rate + RATE_STEP)}>＋</button>
             </div>
-            {rate > 2 && rateCapped && (
+            {rate > 2 && spokenRate < rate && (
               <p className="hint" style={{ margin: '4px 0 0' }}>この声は2倍より速く読めなかったため、2倍で読んでいます（声を変えると速くできることがあります）。</p>
             )}
 
@@ -5459,7 +5464,7 @@ export default function AudioMode({
                 <label className="section-label" style={{ marginTop: 6 }}>今回はどれだけ読みますか？（所要時間は目安）</label>
                 <div className="sess-targets">
                   {SESSION_TARGETS.map((t) => {
-                    const estSec = estimateAudioSeconds(Math.min(t, n), { rate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace });
+                    const estSec = estimateAudioSeconds(Math.min(t, n), { rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace });
                     return (
                       <button
                         key={t}
@@ -5478,7 +5483,7 @@ export default function AudioMode({
                   >
                     <span className="sess-target-n">すべて</span>
                     <span className="sess-target-l">{n}問</span>
-                    <span className="sess-target-est">{formatEstimateMinutes(estimateAudioSeconds(n, { rate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace }))}</span>
+                    <span className="sess-target-est">{formatEstimateMinutes(estimateAudioSeconds(n, { rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace }))}</span>
                   </button>
                 </div>
                 {/* 新規#4：時間から件数を逆算して選ぶ（今の再生速度・間の設定から見積もる） */}
@@ -5490,7 +5495,7 @@ export default function AudioMode({
                         key={min}
                         className="chip"
                         onClick={() => {
-                          const perItem = audioSecPerItem({ rate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace });
+                          const perItem = audioSecPerItem({ rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace });
                           const count = Math.max(1, Math.min(n, Math.round((min * 60) / perItem)));
                           changeReviewTarget(count);
                         }}
@@ -5798,7 +5803,7 @@ export default function AudioMode({
           updateSettings={updateSettings}
           mood={mood}
           onStart={startAudioBufferPlan}
-          secPerQuestion={audioSecPerItem({ rate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace })}
+          secPerQuestion={audioSecPerItem({ rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace })}
           paceNote={audioPace && (audioPace.n || 0) >= PACE_MIN_SAMPLES ? 'これまで実際に聞いたペース' : '読み上げの速さと間の秒数'}
           startDisabled={(source === 'filter' ? filteredPool.length : questions.length) === 0}
           onToast={onToast}
@@ -5842,7 +5847,7 @@ export default function AudioMode({
                 <label className="section-label" style={{ marginTop: 0 }}>今回はどれだけ読みますか？</label>
                 <div className="sess-targets">
                   {SESSION_TARGETS.map((t) => {
-                    const estSec = estimateAudioSeconds(Math.min(t, n), { rate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace });
+                    const estSec = estimateAudioSeconds(Math.min(t, n), { rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace });
                     return (
                       <button
                         key={t}
@@ -5861,7 +5866,7 @@ export default function AudioMode({
                   >
                     <span className="sess-target-n">すべて</span>
                     <span className="sess-target-l">{n}問</span>
-                    <span className="sess-target-est">{formatEstimateMinutes(estimateAudioSeconds(n, { rate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace }))}</span>
+                    <span className="sess-target-est">{formatEstimateMinutes(estimateAudioSeconds(n, { rate: spokenRate, gapSeconds: gap, nextGapSeconds: nextGap, pace: audioPace }))}</span>
                   </button>
                 </div>
                 {reviewTarget && reviewTarget > n && (
