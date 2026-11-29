@@ -147,3 +147,24 @@ test('buildBlueprintExam: 症例の続きの問題は前の症例と一緒に、
     if (i2 >= 0) assert.equal(ids[i2 - 1], 's-1');
   }
 });
+
+test('buildPracticeExam: 症例の続きは前の症例と一緒に出し、同じ過去問由来は並べない', async () => {
+  const { buildPracticeExam } = await import('../src/lib/examBuilder.js');
+  const all = [
+    { id: 'c1', subject: 'A', question: '症例。どれか。', choices: ['a', 'b', 'c', 'd'], answer: 0 },
+    { id: 'c2', subject: 'A', question: '（上記症例の続き）次はどれか。', choices: ['a', 'b', 'c', 'd'], answer: 0 },
+    { id: 'x10', subject: 'A', question: '原問', choices: ['a', 'b', 'c', 'd'], answer: 0 },
+    { id: 'x10a', subject: 'A', question: '派生', choices: ['a', 'b', 'c', 'd'], answer: 0 },
+    { id: 'y20', subject: 'A', question: '別の問題', choices: ['a', 'b', 'c', 'd'], answer: 0 },
+  ];
+  for (let t = 0; t < 30; t++) {
+    // 対象には続きだけが入っている（前の症例 c1 は対象外）
+    const pool = [all[1], all[2], all[3], all[4]];
+    const picked = buildPracticeExam(pool, 4, { questions: all });
+    const ids = picked.map((q) => q.id);
+    const i2 = ids.indexOf('c2');
+    if (i2 >= 0) assert.equal(ids[i2 - 1], 'c1');
+    assert.ok(!(ids.includes('x10') && ids.includes('x10a')), ids.join(','));
+    assert.ok(picked.length <= 4);
+  }
+});

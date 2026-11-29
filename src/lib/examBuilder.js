@@ -25,6 +25,45 @@ export function preferUnused(pool, avoidIds = new Set()) {
   return [...fresh, ...usedRecently];
 }
 
+// 得意・苦手・選択式（演習）の出題列。対象の問題から最大 count 問を選ぶ。
+//   ・症例の続き（「（上記◯◯の続き）」）は、つながる問題ごと出す（前の症例が対象外でも足す。
+//     続きだけが出ると、どの症例の話か分からない）
+//   ・同じ過去問から作った問題（原問と派生）は、足りる限り同じ回に並べない（片方が答えになる）
+//   ・直近の模試で使った問題は後回し（preferUnused と同じ考え方）
+export function buildPracticeExam(pool, count, opts = {}) {
+  const { avoidIds = new Set(), questions = pool } = opts;
+  const caseLink = opts.caseLink || buildCaseLinkMap(questions);
+  const byId = new Map(questions.map((q) => [q.id, q]));
+  pool.forEach((q) => { if (!byId.has(q.id)) byId.set(q.id, q); });
+  const seen = new Set();
+  const units = [];
+  for (const q of shuffle(pool)) {
+    if (seen.has(q.id)) continue;
+    const ids = chainOf(q.id, caseLink.linkOf, caseLink.pairOf);
+    const members = ids.map((id) => byId.get(id)).filter(Boolean);
+    if (!members.length) members.push(q);
+    members.forEach((m) => seen.add(m.id));
+    units.push(members);
+  }
+  const ordered = units
+    .map((u, i) => ({ u, i, s: u.some((q) => avoidIds.has(q.id)) ? 1 : 0 }))
+    .sort((a, b) => a.s - b.s || a.i - b.i)
+    .map((x) => x.u);
+  const picked = [];
+  const used = new Set();
+  const usedBase = new Set();
+  for (const allowSameBase of [false, true]) {
+    for (const u of ordered) {
+      if (picked.length >= count) break;
+      if (u.some((q) => used.has(q.id))) continue;
+      if (u.length > count - picked.length && picked.length > 0) continue;
+      if (!allowSameBase && u.some((q) => usedBase.has(baseIdOf(q.id)))) continue;
+      u.forEach((q) => { picked.push(q); used.add(q.id); usedBase.add(baseIdOf(q.id)); });
+    }
+  }
+  return picked;
+}
+
 export function poolForSubject(questions, subjectName, excludeTags) {
   const pool = questions.filter((q) => subjectMatches(q.subject, { name: subjectName }));
   if (!excludeTags || !excludeTags.length) return pool;

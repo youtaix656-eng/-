@@ -4,7 +4,7 @@ import * as storage from '../lib/storage.js';
 import { effectiveTags } from '../lib/query.js';
 import { genreAccuracy, keywordAccuracy, topByAccuracy, relatedKeywordMap } from '../lib/audioplan.js';
 import { buildGenreBreakdown } from '../lib/genreBreakdown.js';
-import { buildBlueprintExam, blueprintAvailability, preferUnused, shuffle } from '../lib/examBuilder.js';
+import { buildBlueprintExam, blueprintAvailability, buildPracticeExam } from '../lib/examBuilder.js';
 import { EXAM_BLUEPRINT_AM, EXAM_BLUEPRINT_PM } from '../data/examBlueprint.js';
 import { buildKanaIndex } from '../lib/yomi.js';
 import { figureFor } from '../data/figures.jsx';
@@ -122,10 +122,16 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
   const timeSpentRef = useRef([]); // 秒、order[i] に対応
   const idxAtRef = useRef({ idx: 0, at: 0 });
   const [slowQuestions, setSlowQuestions] = useState([]); // 結果画面用（終了時にスナップショット）
+  const pendingSpentRef = useRef(null); // 続きから再開した時に戻す、問題ごとの時間
   useEffect(() => {
-    timeSpentRef.current = new Array(order.length).fill(0);
+    const pending = pendingSpentRef.current;
+    pendingSpentRef.current = null;
+    timeSpentRef.current = Array.isArray(pending) && pending.length === order.length
+      ? pending.map((x) => Number(x) || 0)
+      : new Array(order.length).fill(0);
     idxAtRef.current = { idx: 0, at: Date.now() };
   }, [order]);
+  useEffect(() => { setZoom(false); }, [idx, order]); // 別の問題へ移ったら図の拡大を閉じる
   useEffect(() => {
     if (stage !== 'running') return;
     const now = Date.now();
@@ -151,9 +157,10 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
   }, [timed, totalSeconds, remain, order.length, idx]);
 
   // ---- 得意／苦手モード：正答率から自動提案 ----
-  const genreRanked = useMemo(() => genreAccuracy(questions, history), [questions, history]);
-  const kwRanked = useMemo(() => keywordAccuracy(questions, links, history), [questions, links, history]);
   const direction = modeId === 'strong' ? 'strong' : modeId === 'weak' ? 'weak' : null;
+  // 全問題×解答履歴の集計なので、得意・苦手モードを開いている時だけ計算する
+  const genreRanked = useMemo(() => (direction ? genreAccuracy(questions, history) : []), [questions, history, direction]);
+  const kwRanked = useMemo(() => (direction ? keywordAccuracy(questions, links, history) : []), [questions, links, history, direction]);
   const suggestedGenres = useMemo(
     () => (direction ? topByAccuracy(genreRanked, { direction, limit: 3 }) : []),
     [genreRanked, direction]
@@ -234,8 +241,10 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
   const relatedMapAll = useMemo(() => relatedKeywordMap(questions, links), [questions, links]);
   const relatedForKeyword = useMemo(() => {
     if (!filterKeyword) return [];
-    return (relatedMapAll.get(filterKeyword) || []).filter((k) => k !== filterKeyword).slice(0, 8);
-  }, [filterKeyword, relatedMapAll]);
+    // 今の科目・ジャンルの中に出てくる言葉だけ（選んでも問題数が変わらない言葉を並べない）
+    const inScope = new Set(keywordOptions);
+    return (relatedMapAll.get(filterKeyword) || []).filter((k) => k !== filterKeyword && inScope.has(k)).slice(0, 8);
+  }, [filterKeyword, relatedMapAll, keywordOptions]);
   const roundOptions = useMemo(
     () => Array.from(new Set(afterGenre.map((q) => roundKey(q.round)).filter((r) => r != null))).sort((a, b) => Number(b) - Number(a)),
     [afterGenre]
@@ -255,11 +264,13 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
       setFilterSubject(patch.subject);
       setFilterGenre('');
       setFilterKeyword('');
+      setFilterRound('');
       setRelatedSelected(new Set());
     }
     if ('genre' in patch) {
       setFilterGenre(patch.genre);
       setFilterKeyword('');
+      setFilterRound('');
       setRelatedSelected(new Set());
     }
     if ('keyword' in patch) {
@@ -306,11 +317,14 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
       setPauseCount(0);
       setPausedMs(0);
     } else if (modeId === 'strong' || modeId === 'weak') {
-      picked = preferUnused(shuffle(accuracyPool), avoidIdsFor(modeId)).slice(0, PRACTICE_COUNT);
+      picked = buildPracticeExam(accuracyPool, PRACTICE_COUNT, { avoidIds: avoidIdsFor(modeId), questions, caseLink: store.casePairMap });
     } else if (modeId === 'pick') {
-      picked = preferUnused(shuffle(pickPool), avoidIdsFor(modeId)).slice(0, PRACTICE_COUNT);
+      picked = buildPracticeExam(pickPool, PRACTICE_COUNT, { avoidIds: avoidIdsFor(modeId), questions, caseLink: store.casePairMap });
     }
     if (!picked.length) return;
+    // 保存してある途中経過は、新しい模試を始めると上書きされて消える
+    if (resume && !confirm('保存してある前回の途中経過は消えます。新しく始めますか？')) return;
+    setResume(null);
     // 一時停止の回数・時間・時間切れは、前の模試から持ち越さない
     setPauseCount(0);
     setPausedMs(0);
@@ -323,7 +337,8 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
     setTimed(isTimed);
     setRemain(isTimed ? minutes * 60 : 0);
     setPaused(false);
-    setOverlapPct(overlapWithLast(examUsageLogState, usageModeId, picked.map((q) => q.id)));
+    const ov = overlapWithLast(examUsageLogState, usageModeId, picked.map((q) => q.id));
+    setOverlapPct(modeId === 'full' ? { am: ov, pm: null } : ov);
     setStage('running');
     appendExamUsageLog(usageModeId, picked.map((q) => q.id)).then(setExamUsageLogState);
   };
@@ -341,6 +356,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
     setTimeUp(false);
     setFullPhase('pm');
     setStage('running');
+    setOverlapPct((prev) => ({ am: prev && typeof prev === 'object' ? prev.am : null, pm: overlapWithLast(examUsageLogState, 'pm', built.order.map((q) => q.id)) }));
     appendExamUsageLog('pm', built.order.map((q) => q.id)).then(setExamUsageLogState);
   };
 
@@ -376,6 +392,10 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
       return;
     }
     const byId = new Map(questions.map((q) => [q.id, q]));
+    pendingSpentRef.current = resume.spent || null;
+    retryFromRef.current = resume.retryFrom || null;
+    setOverlapPct(null); // 前に受けた模試の重複率を持ち越さない
+    setSlowQuestions([]);
     setOrder(resume.ids.map((id) => byId.get(id)));
     setAnswers(resume.answers || new Array(resume.ids.length).fill(null));
     setIdx(Math.min(resume.idx || 0, resume.ids.length - 1));
@@ -399,6 +419,13 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoResume, resume]);
 
+  // 今表示している問題の経過も足した、問題ごとの時間（保存用。元の記録は変えない）
+  const currentSpent = () => {
+    const arr = [...timeSpentRef.current];
+    const cur = idxAtRef.current;
+    if (!paused && cur && arr[cur.idx] != null) arr[cur.idx] += (Date.now() - cur.at) / 1000;
+    return arr.map((x) => Math.round(x * 10) / 10);
+  };
   // 試験中は1問ごと（解答・移動ごと）と15秒ごとに途中経過を保存
   const saveProgress = () => {
     if (stage !== 'running' || order.length === 0) return;
@@ -414,6 +441,9 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
       amSnapshot,
       pauseCount,
       pausedMs,
+      // 問題ごとにかけた時間（開き直しても「時間を使いすぎた問題」が正しく出るように）
+      spent: currentSpent(),
+      retryFrom: retryFromRef.current,
       at: Date.now(),
     });
   };
@@ -477,7 +507,8 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
   // 採点の前に、未解答が残っていれば確かめる
   const confirmFinish = () => {
     const blank = answers.filter((a) => a == null).length;
-    if (blank > 0 && !confirm(`未解答が${blank}問あります。このまま採点しますか？（未解答は不正解として数えます）`)) return;
+    const what = modeId === 'full' && fullPhase === 'am' ? '午前を終えて休憩へ進みます' : '採点します';
+    if (blank > 0 && !confirm(`未解答が${blank}問あります。このまま${what}か？（未解答は不正解として数えます）`)) return;
     finish();
   };
 
@@ -610,10 +641,13 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
         {(() => {
           const lastFormal = (examResults || []).find(isFormalResult);
           if (!lastFormal) return null;
+          // 日付で数える（24時間ごとだと、きのうの夜に受けた模試が「0日」になる）
+          const a = new Date(lastFormal.at); a.setHours(0, 0, 0, 0);
+          const b = new Date(); b.setHours(0, 0, 0, 0);
+          const days = Math.max(0, Math.round((b - a) / 86400000));
           return (
             <p className="inline-note" style={{ marginTop: 10 }}>
-              前回の模試（{lastFormal.modeLabel || '演習'}）から
-              {Math.max(0, Math.floor((Date.now() - lastFormal.at) / 86400000))}日
+              前回の模試（{lastFormal.modeLabel || '演習'}）{days === 0 ? 'は今日' : `から${days}日`}
             </p>
           );
         })()}
@@ -1092,7 +1126,14 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
           </p>
         )}
 
-        {overlapPct != null && (
+        {overlapPct != null && typeof overlapPct === 'object' ? (
+          (overlapPct.am != null || overlapPct.pm != null) && (
+            <p className="inline-note">
+              前回の模試との問題の重複率：午前{overlapPct.am != null ? `${overlapPct.am}%` : '—'}・午後{overlapPct.pm != null ? `${overlapPct.pm}%` : '—'}
+              {avoidRepeat ? '（未出題優先）' : ''}
+            </p>
+          )
+        ) : overlapPct != null && (
           <p className="inline-note">
             前回の同モードとの問題の重複率：{overlapPct}%{avoidRepeat ? '（未出題優先）' : ''}
           </p>
@@ -1334,6 +1375,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
     return -1;
   })();
   const CurFig = current.figure ? figureFor(current.figure) : null;
+  const isAmHalf = modeId === 'full' && fullPhase === 'am';
   // 総合問題（連問）のセクション区切り
   const isIntegrated = current.subject === '総合問題';
   const prevQ = idx > 0 ? order[idx - 1] : null;
@@ -1453,7 +1495,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
           </button>
         ) : (
           <button className="btn accent" onClick={confirmFinish}>
-            採点する
+            {isAmHalf ? '午前を終えて休憩へ' : '採点する'}
           </button>
         )}
       </div>
@@ -1467,10 +1509,12 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
         className="btn ghost block sm"
         style={{ marginTop: 10 }}
         onClick={() => {
-          if (confirm('試験を終了して採点しますか？（未解答は誤答扱い）')) finish();
+          if (confirm(isAmHalf
+            ? '午前をここで終えて休憩へ進みますか？（午前の未解答は不正解として数えます）'
+            : '試験を終了して採点しますか？（未解答は誤答扱い）')) finish();
         }}
       >
-        途中で終了して採点
+        {isAmHalf ? '午前を途中で終えて休憩へ' : '途中で終了して採点'}
       </button>
 
       <ResetInline label="模試をリセット（採点せず破棄）" onReset={resetExam} />
