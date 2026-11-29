@@ -151,3 +151,15 @@ test('脈の「数」は さく（年数などは変えない）', () => {
   assert.equal(applyContextReadings('脈は細数、弦数。数脈'), '脈は細さく、弦さく。さくみゃく');
   assert.equal(applyContextReadings('脈数、喫煙年数'), '脈さく、喫煙年数');
 });
+
+test('読み上げと辞書の突き合わせ（2026-11-29）：鍼・灸・穴の言葉、後ろに付く1文字', async () => {
+  const { SPEECH_READINGS } = await import('../src/data/speechReadings.js');
+  const d = buildReadingDict({ common: SPEECH_READINGS });
+  assert.equal(applyReadingDict('抜鍼時に', d), 'ばっしん時に');
+  assert.equal(applyReadingDict('鍼体径', d), 'しんたい径');
+  assert.equal(applyReadingDict('下合穴', d), 'しもごうけつ');
+  assert.equal(applyReadingDict('局所治療穴', d), '局所ちりょうけつ');
+  assert.equal(applyReadingDict('施灸後', d), 'せきゅう後');
+  // 後ろに付いても読みが変わらない1文字に入れていないもの（節）は、今までどおり置き換えない
+  assert.equal(applyReadingDict('膝関節', buildReadingDict({ common: { 膝関: 'しつかん' } })), '膝関節');
+});

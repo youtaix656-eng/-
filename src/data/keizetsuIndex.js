@@ -167,7 +167,7 @@ export const KEIZETSU_INDEX = [
   { term: '合陽', reading: 'ごうよう', pages: [144] },
   { term: '五行穴', reading: 'ごぎょうけつ', pages: [12] },
   { term: '巨闕', reading: 'こけつ', pages: [12] },
-  { term: '巨髎', reading: 'こけつ', pages: [46, 74] },
+  { term: '巨髎', reading: 'こりょう', pages: [46, 74] },
   { term: '巨骨', reading: 'ここつ', pages: [68] },
   { term: '五処', reading: 'ごしょ', pages: [68] },
   { term: '腰陽関', reading: 'こしようかん', pages: [122] },
@@ -275,7 +275,6 @@ export const KEIZETSU_INDEX = [
   { term: '接骨（接脊）', reading: 'せっこつ', pages: [220] },
   { term: '絶骨', reading: 'ぜっこつ', pages: [228] },
   { term: '接脊', reading: 'せっせき', pages: [220] },
-  { term: '譩譆', reading: 'せんき', pages: [138] },
   { term: '前谷', reading: 'ぜんこく', pages: [13, 112] },
   { term: '前頂', reading: 'ぜんちょう', pages: [36] },
 
@@ -460,10 +459,10 @@ export const KEIZETSU_INDEX = [
   { term: '幽門', reading: 'ゆうもん', pages: [160] },
   { term: '兪穴', reading: 'ゆけつ', pages: [11, 12] },
   { term: '兪府', reading: 'ゆふ', pages: [162] },
-  { term: '募穴', reading: 'ゆぼけつ', pages: [11] },
+  { term: '兪募穴', reading: 'ゆぼけつ', pages: [11] },
 
   // ---- よ ----
-  { term: '陽維脈', reading: 'ようみゃく', pages: [5, 213] },
+  { term: '陽維脈', reading: 'よういみゃく', pages: [5, 213] },
   { term: '陽陵泉', reading: 'ようりょうせん', pages: [13, 14, 196] },
   { term: '養老', reading: 'ようろう', pages: [11, 114] },
   { term: '腰眼', reading: 'ようがん', pages: [220] },

@@ -55,7 +55,8 @@ export function safeToReplace(str, offset, len) {
   return (left !== 1 || okLeft) && (right !== 1 || okRight);
 }
 const SAFE_PREFIX = '左右両各';
-const SAFE_SUFFIX = '穴';
+// 「抜鍼時」「取穴法」「鍼体径」「刺鍼部」のように、後ろに付いても読みが変わらない1文字（2026-11-29）
+const SAFE_SUFFIX = '穴時後前中部法径長点';
 
 // 1回の置き換えで全部当てる（順に split/join すると、置き換えた読みの中にまた別の言葉が当たる）
 export function applyReadingDict(text, dict) {

@@ -247,7 +247,7 @@ export const KEIKETSU_CARDS = [
     shuji: null, figure: null, sourceIds: [],
   },
   {
-    id: 'kc-cv2', name: '曲骨', yomi: 'きょくこつ', meridian: '任脈', ryaku: 'CV2', type: null,
+    id: 'kc-cv2', name: '曲骨', yomi: 'きょっこつ', meridian: '任脈', ryaku: 'CV2', type: null,
     location: '下腹部、前正中線上、恥骨結合上縁の中点（神闕から曲骨までの長さを5寸とする）。',
     shuji: null, figure: null, sourceIds: [],
   },
@@ -1422,7 +1422,7 @@ export const KEIKETSU_CARDS = [
     shuji: null, figure: null, sourceIds: [],
   },
   {
-    id: 'kc-ki20', name: '腹通谷', yomi: 'ふくつうこく', meridian: '足の少陰腎経', ryaku: 'KI20', type: null,
+    id: 'kc-ki20', name: '腹通谷', yomi: 'はらつうこく', meridian: '足の少陰腎経', ryaku: 'KI20', type: null,
     location: '上腹部、臍中央の上方5寸、前正中線の外方5分。上脘（任脈）の外方5分に取る。',
     shuji: null, figure: null, sourceIds: [],
   },
