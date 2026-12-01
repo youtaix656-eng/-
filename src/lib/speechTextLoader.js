@@ -7,8 +7,16 @@ import { useEffect, useState } from 'react';
 let promise = null;
 export function loadSpeechText() {
   if (!promise) {
-    promise = Promise.all([import('./speechText.js'), import('../data/speechReadings.js')])
-      .then(([st, sr]) => ({ ...st, SPEECH_READINGS: sr.SPEECH_READINGS, HOMOPHONE_KANJI_HINTS: sr.HOMOPHONE_KANJI_HINTS, TOYO_HOMOPHONE_NOTES: sr.TOYO_HOMOPHONE_NOTES || {} }));
+    promise = Promise.all([
+      import('./speechText.js'), import('../data/speechReadings.js'),
+      // 耳で分かる説明（2026-12-01）：意味・場所・作用を添える部品と、その元データ
+      import('./speechGloss.js'), import('../data/speechGlossData.js'),
+      import('../data/toyoGlossaryTerms.js'), import('../data/glossaryTerms.js'),
+    ])
+      .then(([st, sr, gl, gd, toyo, gt]) => ({
+        ...st, SPEECH_READINGS: sr.SPEECH_READINGS, HOMOPHONE_KANJI_HINTS: sr.HOMOPHONE_KANJI_HINTS, TOYO_HOMOPHONE_NOTES: sr.TOYO_HOMOPHONE_NOTES || {},
+        gloss: gl, glossData: gd, toyoRows: toyo.TOYO_GLOSSARY_ROWS || [], glossaryTerms: gt.GLOSSARY_TERMS || [],
+      }));
   }
   return promise;
 }

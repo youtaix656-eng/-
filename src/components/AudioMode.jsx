@@ -13,6 +13,10 @@ import { useSpeechText } from '../lib/speechTextLoader.js';
 
 const SpeechStyleCard = lazy(() => import('./SpeechStyleCard.jsx'));
 const RecStudyCard = lazy(() => import('./RecStudyCard.jsx'));
+// 「この言葉が分からない」（2026-12-01）。押した時に読み込む
+const UnknownWordsList = lazy(() => import('./UnknownWordsCard.jsx'));
+const UnknownWordPicker = lazy(() => import('./UnknownWordsCard.jsx').then((m) => ({ default: m.UnknownWordPicker })));
+import { loadUnknownWords } from '../lib/unknownWords.js';
 import * as rs from '../lib/recStudy.js';
 const ReadingDictTools = lazy(() => import('./SpeechStyleCard.jsx').then((m) => ({ default: m.ReadingDictTools })));
 import { reviewPoolFor, buildWeaknessSummary, weaknessSummaryToText, recommendNewPct } from '../lib/reviewPool.js';
@@ -386,6 +390,9 @@ export default function AudioMode({
 
   // 読み間違いをその場で報告するミニフォーム（下の「読み方の手動補正」と同じ状態を使う）
   const [pfQuickOpen, setPfQuickOpen] = useState(false);
+  // 「この言葉が分からない」で残した言葉（次からは意味を添えて読む）
+  const [unknownWords, setUnknownWords] = useState(() => loadUnknownWords());
+  const [unknownOpen, setUnknownOpen] = useState(false);
   // #52：誤読報告の履歴一覧（辞書(settings.pronunciationFixes)はtermキーの上書きで
   //   いつ報告したかを持たないため、履歴だけ別に残す）。
   const [pronReportLog, setPronReportLog] = useState([]);
@@ -1072,9 +1079,15 @@ export default function AudioMode({
   const [answerConf, setAnswerConf] = useState('sure');
   const [, setLaterTick] = useState(0); // あとでまとめて印を付けた時に一覧を描き直す
   const [confStats, setConfStats] = useState({ unsure: 0, unsureHit: 0 });
-  const speechStyle = { readFix: true, figureDesc: true, homophoneMeridian: true, homophoneKanji: true, ...(settings.audioSpeech || {}) };
+  // 耳で分かる説明（2026-12-01）：意味・作用・場所・色・痛み方・脈・略語などを添える。既定はオン（問題文でも添える・問題ごとに説明する、の2つだけ既定オフ）
+  const GLOSS_DEFAULTS = {
+    glossMeaning: true, abbrExpand: true, acuLocation: true, acuDaily: true, acuPress: true, muscleAction: true, planeWords: true,
+    hearCaution: true, chunkNames: true, unknownWords: true, causeWords: true, shapeWords: true, colorWords: true, painWords: true,
+    pulseWords: true, listCount: true, sideWho: true, glossInQuestion: false, glossEveryItem: false,
+  };
+  const speechStyle = { readFix: true, figureDesc: true, homophoneMeridian: true, homophoneKanji: true, ...GLOSS_DEFAULTS, ...(settings.audioSpeech || {}) };
   const setSpeechStyle = (patch) => updateSettings({ audioSpeech: { ...(settings.audioSpeech || {}), ...patch } });
-  const SPEECH_RECOMMENDED = { readFix: true, figureDesc: true, homophoneMeridian: true, homophoneKanji: true, sentencePause: true, kindLabel: true, bodyWords: true, sunNote: true, meridianFlow: true };
+  const SPEECH_RECOMMENDED = { readFix: true, figureDesc: true, homophoneMeridian: true, homophoneKanji: true, sentencePause: true, kindLabel: true, bodyWords: true, sunNote: true, meridianFlow: true, ...GLOSS_DEFAULTS };
   // 読みの辞書（本人の手動補正 ＞ 経穴カードの読み ＞ よく誤読される言葉 ＞ 経絡・臓腑の読み）
   // 読み上げを整える部品（音声の画面を開いた時に読み込む。読み込み前は本人の手動補正だけで読む）
   const st = useSpeechText(true);
@@ -1087,6 +1100,20 @@ export default function AudioMode({
     () => (st && keiketsuCards ? st.buildHomophoneInfo(keiketsuCards, st.HOMOPHONE_KANJI_HINTS) : null),
     [st, keiketsuCards]
   );
+  // 添える言葉の一覧（意味・作用・場所など）。種類ごとに設定で切れる
+  const glossOpts = ['glossMeaning', 'acuLocation', 'acuDaily', 'acuPress', 'muscleAction', 'planeWords', 'unknownWords', 'shapeWords', 'colorWords', 'painWords', 'pulseWords']
+    .map((k) => (speechStyle[k] ? '1' : '0')).join('');
+  const glossMap = useMemo(() => {
+    if (!st || !st.gloss) return null;
+    const opts = {};
+    ['glossMeaning', 'acuLocation', 'acuDaily', 'acuPress', 'muscleAction', 'planeWords', 'unknownWords', 'shapeWords', 'colorWords', 'painWords', 'pulseWords']
+      .forEach((k, i) => { opts[k] = glossOpts[i] === '1'; });
+    return st.gloss.buildMeaningMap({ data: st.glossData, toyoRows: st.toyoRows, glossaryTerms: st.glossaryTerms, cards: keiketsuCards || [], saved: unknownWords, opts });
+  }, [st, keiketsuCards, unknownWords, glossOpts]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 残した言葉の意味を、アプリの一覧から探す（見つからなければ空＝本人が書き込める）
+  const lookupWordMeaning = (term) => (st && st.gloss ? st.gloss.lookupMeaning(term, { data: st.glossData, toyoRows: st.toyoRows, glossaryTerms: st.glossaryTerms, cards: keiketsuCards || [] }) : '');
+  // 同じ束で2回目以降は意味を言わない（束を組み直すたびに空にする）
+  const glossSeenRef = useRef(new Set());
 
   // 盲目の受験生からの改善提案#2：キーワードの前後に読点を入れて一拍おくだけの
   // 純粋な文字列変換（audioEngine.js側の読み上げループやpronunciationの仕組みは変えない。
@@ -1524,7 +1551,8 @@ export default function AudioMode({
   };
 
   // 読み方の手動補正辞書（TTSの誤読を直す）。読み上げ直前にだけ置き換える＝表示テキストはそのまま。
-  const applyPronunciation = (text) => {
+  // ctx：{ phase, guard, seen }。phase が無い呼び出し（試し聞きなど）は、正解・解説の段として扱う。
+  const applyPronunciation = (text, ctx = {}) => {
     // 問題文の終わりの「。」に読み上げ側の「。」が重なって「どれか。。」になっていたので1つにまとめる
     let t = String(text || '').replace(/([。？！?!])。+/g, '$1');
     if (!st) {
@@ -1533,6 +1561,17 @@ export default function AudioMode({
       for (const term of Object.keys(fixes)) if (term) t = t.split(term).join(fixes[term]);
       return t;
     }
+    // 耳で分かる説明（2026-12-01）。意味を言うと答えになるものは、正解・解説の段でだけ添える
+    const G = st.gloss;
+    if (G) {
+      const answerish = !ctx.phase || ctx.phase === PHASES.ANSWER || ctx.phase === PHASES.NOTE;
+      const D = st.glossData || {};
+      if (speechStyle.causeWords && answerish) t = G.causeWords(t);
+      if (speechStyle.sideWho) t = G.sideWho(t, D.SIDE_WHO);
+      if (speechStyle.abbrExpand) t = G.expandAbbreviations(t, D.ABBREVIATIONS, answerish ? '' : ctx.guard || '');
+      if (glossMap && (answerish || speechStyle.glossInQuestion)) t = G.addMeanings(t, glossMap, { seen: ctx.seen || new Set(), cap: 2 });
+      if (speechStyle.listCount) t = G.countLists(t);
+    }
     if (homophoneInfo) {
       t = st.annotateHomophones(t, homophoneInfo, {
         meridian: !!speechStyle.homophoneMeridian, kanji: !!speechStyle.homophoneKanji, location: !!speechStyle.homophoneLocation,
@@ -1540,7 +1579,9 @@ export default function AudioMode({
     }
     // 経穴以外の同じ読みの用語（正気・精気・清気など）にも、聞き分けの意味を添える
     if (rec.glossHomophone !== false && st.annotateGlossHomophones) t = st.annotateGlossHomophones(t, st.TOYO_HOMOPHONE_NOTES);
+    if (G && speechStyle.hearCaution) t = G.hearCautions(t, (st.glossData || {}).HEAR_CAUTIONS);
     if (speechStyle.bodyWords) t = st.addBodyWords(t);
+    if (G && speechStyle.chunkNames) t = G.chunkLongNames(t);
     // 誤読の対策がオフの時は、今までどおり本人の手動補正だけをかける
     t = speechStyle.readFix ? st.toSpeechText(t, readingDict) : st.applyReadingDict(t, st.buildReadingDict({ userFixes: settings.pronunciationFixes || {} }));
     if (speechStyle.directionPause) t = st.pauseBeforeDirections(t);
@@ -1886,7 +1927,9 @@ export default function AudioMode({
     return out;
   };
   const toStep = (s, item) => {
-    let step = s.say ? { ...s, say: applyPronunciation(s.say) } : s;
+    // 問題文・選択肢の段では、選択肢と答えに書いてあることを添えない（答えになるため）
+    const guard = item && item.q ? [...(item.q.choices || []), item.q.answerText || ''].join('、') : '';
+    let step = s.say ? { ...s, say: applyPronunciation(s.say, { phase: s.phase, guard, seen: glossSeenRef.current }) } : s;
     // 問題の声と答えの声を分ける（声B）。同じ声しか無い時は高さを変えて聞き分けられるようにする
     if (rec.answerVoice && item && item.q && step.say && (step.phase === PHASES.ANSWER || step.phase === PHASES.NOTE)) {
       const vb = answerVoiceObj();
@@ -1939,8 +1982,14 @@ export default function AudioMode({
 
   // 再生計画（steps＝読み上げ手順, display＝画面表示用にそのままの item）
   const builtPlan = useMemo(
-    () => plan.map((item, i) => ({ steps: withRepeat(buildSteps(item, i > 0 ? plan[i - 1] : null), item), display: item })),
-    [plan, readSubject, readHint, reverse, readSide, readChoices, recallMode, skipQuestionText, shuffleChoicesOn, kwMeta, links, settings.pronunciationFixes, outputModeOn, keywordEmphasisOn, newSlowdownOn, answeredIds, rate, settings.audioRec, voices, settings.voiceURI, settings.speechPitch, firstLetterOnly, storyPauseOn, whyOnAnswerOn, ifThenOn, voiceAnswerOn, pureRecallOn, adaptiveGapOn, keiketsuRecallOn, gap, settings.audioSpeech, readingDict, mindmapData, st, homophoneInfo, settings.audioFastAnswerSlow, settings.audioFastSentencePause, readTimes, readExplanation] // eslint-disable-line react-hooks/exhaustive-deps
+    () => {
+      glossSeenRef.current = new Set();
+      return plan.map((item, i) => {
+        if (speechStyle.glossEveryItem) glossSeenRef.current = new Set();
+        return { steps: withRepeat(buildSteps(item, i > 0 ? plan[i - 1] : null), item), display: item };
+      });
+    },
+    [plan, readSubject, readHint, reverse, readSide, readChoices, recallMode, skipQuestionText, shuffleChoicesOn, kwMeta, links, settings.pronunciationFixes, outputModeOn, keywordEmphasisOn, newSlowdownOn, answeredIds, rate, settings.audioRec, voices, settings.voiceURI, settings.speechPitch, firstLetterOnly, storyPauseOn, whyOnAnswerOn, ifThenOn, voiceAnswerOn, pureRecallOn, adaptiveGapOn, keiketsuRecallOn, gap, settings.audioSpeech, readingDict, mindmapData, st, homophoneInfo, settings.audioFastAnswerSlow, settings.audioFastSentencePause, readTimes, readExplanation, glossMap] // eslint-disable-line react-hooks/exhaustive-deps
   );
   // 構成が同じなら（画面を離れて戻ってきた等）再生位置を保つための署名。
   // 署名には「どの問題をどの順で読むか」を決める条件だけを入れる。読み方だけの設定（聞くだけ／自分で答える・
@@ -5311,7 +5360,26 @@ export default function AudioMode({
                     {bookmarks[current.id] ? '★ ブックマーク済み' : '☆ ブックマーク'}
                   </button>
                   <button className="btn ghost sm" onClick={() => setTagOpen((v) => !v)}>🔗 キーワード追加</button>
+                  <button className="btn ghost sm" aria-expanded={unknownOpen} onClick={() => setUnknownOpen((v) => !v)}>❓ 分からない言葉</button>
                 </div>
+                {unknownOpen && (
+                  <Suspense fallback={<div className="hint">読み込み中…</div>}>
+                    <UnknownWordPicker
+                      candidates={Array.from(new Set([
+                        ...curTags,
+                        ...(st ? st.kanjiWords(`${current.question || ''}${(current.choices || []).join('、')}${current.explanation || ''}`, 20) : []),
+                      ])).slice(0, 20)}
+                      words={unknownWords}
+                      onChange={setUnknownWords}
+                      lookup={lookupWordMeaning}
+                      onToast={onToast}
+                    />
+                    <details className="audio-more" style={{ marginTop: 6 }}>
+                      <summary>📋 残した言葉の一覧（{unknownWords.length}語）</summary>
+                      <UnknownWordsList words={unknownWords} onChange={setUnknownWords} lookup={lookupWordMeaning} onToast={onToast} />
+                    </details>
+                  </Suspense>
+                )}
               </>
             )}
             {/* #16：自分の言葉で言い直す練習を録音する（端末内保存のみ、直近20件）。
@@ -6572,6 +6640,14 @@ export default function AudioMode({
               onToast={onToast}
             />
           </Suspense>
+
+          {/* 「この言葉が分からない」で残した言葉の一覧（長押しでコピー・一部だけコピー） */}
+          <div className="card">
+            <div className="section-label" style={{ marginTop: 0 }}>❓ 分からなかった言葉（{unknownWords.length}語）</div>
+            <Suspense fallback={<div className="hint">読み込み中…</div>}>
+              <UnknownWordsList words={unknownWords} onChange={setUnknownWords} lookup={lookupWordMeaning} onToast={onToast} />
+            </Suspense>
+          </div>
 
           {/* 読み方の手動補正辞書（TTSが誤読する語を直す） */}
           <div className="card">
