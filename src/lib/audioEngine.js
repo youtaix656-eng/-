@@ -30,7 +30,7 @@ let state = {
 };
 
 let plan = []; // [{ steps:[{phase, say?, wait?(ms), waitGap?:true|'cap2'}], display }]
-const settings = { rate: 1, pitch: 1, volume: 1, gapSeconds: 2, nextGapSeconds: 1, voice: null, loop: false, cloneVoice: null, wakeLockEnabled: true, gapFollowRate: false };
+const settings = { rate: 1, pitch: 1, volume: 1, gapSeconds: 2, nextGapSeconds: 1, voice: null, loop: false, cloneVoice: null, wakeLockEnabled: true, gapFollowRate: false, repeatOne: false };
 // 倍速に合わせて「間」も縮める（既定オフ）。3倍・4倍で読み上げだけ速くても、間が等速のままだと
 // 全体はほとんど速くならない。縮めても0.3秒より短くはしない（考える間が無くなるため）。
 function scaledMs(ms) {
@@ -365,7 +365,8 @@ async function runFrom(start) {
       if (signal.aborted) break;
       completedSeq += 1;
       emit({ completedId: plan[i]?.display?.q?.id ?? null, completedSeq });
-      i += 1;
+      // 1問だけリピート（settings.repeatOne）：止めるか切るまで同じ問題を読み直す
+      if (!settings.repeatOne) i += 1;
     }
     if (!settings.loop && i >= plan.length && running) {
       stop();

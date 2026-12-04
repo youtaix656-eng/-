@@ -114,3 +114,12 @@ test('新しい問題は1つのテーマから・全部の再登場・別の形�
   assert.equal(rs.slotForHour(20).slot, 'known');
   assert.deepEqual(rs.knownIds({ a: { stage: 3 }, b: { stage: 1 } }), ['a']);
 });
+
+test('数字が2つ以上ある答えは全部の数字を読みに直す', async () => {
+  const rs = await import('../src/lib/recStudy.js');
+  const k = (n) => `k${n}`;
+  assert.equal(rs.numbersReading('21日', k), 'k21');
+  assert.equal(rs.numbersReading('第1から2腰椎の高さ', k), '第k1からk2腰椎の高さ');
+  assert.equal(rs.numbersReading('1.5倍と2倍', k), 'k1てんk5倍とk2倍');
+  assert.equal(rs.numbersReading('なし', k), '');
+});

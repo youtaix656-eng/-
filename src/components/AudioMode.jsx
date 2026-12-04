@@ -23,6 +23,7 @@ import { reviewPoolFor, buildWeaknessSummary, weaknessSummaryToText, recommendNe
 import { studyStreak, subjectBalanceWarning, formatPercent, getSubjects } from '../lib/stats.js';
 import { normalize, MASTER_STREAK, isLeech as isLeechState, GRADES } from '../lib/srs.js';
 import { riskOf } from '../lib/reviewOrder.js';
+import { answerGapSec } from '../lib/answerGap.js';
 import { SESSION_TARGETS, sessionTargetLabel, estimateAudioSeconds, formatEstimateMinutes, audioSecPerItem, loadAudioPace, nextAudioPace, saveAudioPace, PACE_MIN_SAMPLES } from '../lib/sessionTargets.js';
 import { loadTodayMood } from '../lib/mood.js';
 import { detectBrokenYesterday, loadStreakBreakLog, breakReasonLabel } from '../lib/streakBreak.js';
@@ -136,6 +137,8 @@ function voiceMatchLevel(heard, target) {
 
 // 四択（選択肢が3つ以上ある、○×でない問題）。画面に選択肢を出し、問題を読んだあと3秒止まる（ユーザー指定）。
 const FOUR_CHOICE_GAP_SEC = 3;
+// 音声学習の件数チップ（学習画面の10・60・300・900に、録音学習の「1トラック＝15〜25問」の20を足したもの）
+const AUDIO_TARGETS = [10, 20, ...SESSION_TARGETS.filter((t) => t !== 10)];
 const isFourChoice = (q) => !!q && q.type !== 'ox' && Array.isArray(q.choices) && q.choices.length >= 3;
 
 // E9：混同しやすい科目の組（紛らわしい名前のペア＝CONFUSING_PAIRSと同じ考え方を
@@ -961,6 +964,12 @@ export default function AudioMode({
   };
   // 解説を声で読むか（既定は読む。読まない時は正解だけ読んで次へ。画面の解説はそのまま出す）
   const readExplanation = settings.audioReadExplanation !== false;
+  // 1問だけリピート：止めるか切るまで同じ問題を読み直す（この画面にいる間だけ。保存しない）
+  const [repeatOne, setRepeatOne] = useState(false);
+  useEffect(() => { engine.configure({ repeatOne }); }, [repeatOne]);
+  useEffect(() => () => engine.configure({ repeatOne: false }), []);
+  // 答えの種類で考える間を変える（settings.audioGapByAnswer。既定オン）
+  const gapByAnswer = settings.audioGapByAnswer !== false;
   const [firstLetterOnly, setFirstLetterOnly] = useState(false); // #3 頭文字法（選択肢の頭文字だけ読む）
   const [storyPauseOn, setStoryPauseOn] = useState(false); // #4 ストーリー法（場面転換の間を長めに）
   // #7〜#13：科目ごとの決まった読み上げ順（型）を、科目を選んだ時に一度だけ案内する
@@ -1654,7 +1663,7 @@ export default function AudioMode({
       if (rec.number3) {
         // 数値は3回：数字→繰り返し→説明のあとにもう一度
         // 数値は3回：数字→読み方→（説明）→もう一度
-        const yomiN = rs.firstNumberReading(n.value, numberToKana);
+        const yomiN = rs.numbersReading(n.value, numberToKana);
         steps.push({ phase: A, say: `${n.value}。` });
         steps.push({ wait: 300 });
         steps.push({ phase: A, say: yomiN ? `読み方は、${yomiN}。${n.note || ''}` : `繰り返します。${n.value}。${n.note || ''}` });
@@ -1705,7 +1714,7 @@ export default function AudioMode({
       if (cq.type !== 'ox') sc2.choices.forEach((c, i) => { t += `${i + 1}番、${choiceSpoken(c)}。`; });
       else t += '正しいか、誤りか。';
       steps.push({ phase: Q, say: t });
-      steps.push({ phase: G, waitGap: true });
+      steps.push({ phase: G, waitGap: (gapByAnswer && answerGapSec(cq)) || true });
       steps.push({ phase: A, say: answerTextFor(cq, sc2.choices, sc2.answerIdx) });
       steps.push({ waitNextGap: true });
       return steps;
@@ -1769,7 +1778,7 @@ export default function AudioMode({
       const hasNum = !!sa && /[0-9０-９]/.test(sa);
       if (sa && !(recallMode || pureRecallOn) && (rec.answerTwice || (rec.number3 && hasNum))) {
         // 一問一答は答えを2回。数字が入る答えは「数字→読み方→もう一度」の3回（答えを2回がオフでも数字は3回）
-        const yomiA = hasNum && rec.number3 ? rs.firstNumberReading(sa, numberToKana) : '';
+        const yomiA = hasNum && rec.number3 ? rs.numbersReading(sa, numberToKana) : '';
         back.push({ phase: A, say: yomiA ? `数字の読み方は、${yomiA}。` : `もう一度。${sa}。`, rate: slowNew });
         if (rec.number3 && hasNum) back.push({ phase: A, say: `もう一度、${sa}。`, rate: slowNew });
       }
@@ -1838,6 +1847,9 @@ export default function AudioMode({
       const estSec = estimatedAnswerSeconds(history, q.subject);
       const gapSec = Math.min(8, Math.max(1.5, estSec / 6));
       steps.push({ phase: G, waitGap: gapSec });
+    } else if (gapByAnswer && answerGapSec(q)) {
+      // 答えの種類で考える間を変える（単語3秒・1文6秒・3つ以上の列挙10秒・○×2秒。既定オン）
+      steps.push({ phase: G, waitGap: answerGapSec(q) });
     } else if (isFourChoice(q)) {
       // 四択は、問題を読んだあと3秒止まってから解答・解説へ進む（ユーザー指定。選択肢は画面に出し、読まない）
       steps.push({ phase: G, waitGap: FOUR_CHOICE_GAP_SEC });
@@ -1956,6 +1968,15 @@ export default function AudioMode({
   // 置かない（1回目で答えたので、2回目は聞いて確かめるだけ）・問題の前の合図音は鳴らさない。
   // 案内（残り◯問・テーマ・2周目）は1回だけ。
   const readTimes = settings.audioReadTimes === 2 ? 2 : 1;
+  // 問題番号を声で読む（「3問目。」。録音学習の型：番号があると詰まった問題を探しやすい。既定オン）
+  const readQNo = settings.audioReadQNo !== false;
+  const QNO_KINDS = ['question', 'choices', 'cloze'];
+  const withQNo = (steps, item, no) => {
+    if (!readQNo || !no || !item || !QNO_KINDS.includes(item.kind)) return steps;
+    const say = { phase: PHASES.QUESTION, say: `${no}問目。`, qno: true };
+    const at = steps.length && typeof steps[0].tone === 'number' ? 1 : 0;
+    return [...steps.slice(0, at), say, ...steps.slice(at)];
+  };
   const REPEAT_SKIP_KINDS = ['progress', 'intro', 'passNote'];
   const withRepeat = (steps, item) => {
     if (readTimes !== 2 || !item || REPEAT_SKIP_KINDS.includes(item.kind)) return steps;
@@ -1972,6 +1993,7 @@ export default function AudioMode({
       if (x.waitNextGap) continue;
       if (x.phase === PHASES.GAP && x.say) continue; // 「思い出してみよう」等の一言
       if (typeof x.tone === 'number') continue; // 問題の前の合図音
+      if (x.qno) continue; // 問題番号は1回目だけ
       let y = { ...x, pass: 2 };
       if (y.waitManual) { const { waitManual, ...rest } = y; y = { ...rest, waitGap: 'cap2' }; }
       if (y.waitGap) y = { ...y, waitGap: 'cap2' };
@@ -1984,12 +2006,24 @@ export default function AudioMode({
   const builtPlan = useMemo(
     () => {
       glossSeenRef.current = new Set();
+      let qn = 0;
+      let seenNo = new Map();
       return plan.map((item, i) => {
         if (speechStyle.glossEveryItem) glossSeenRef.current = new Set();
-        return { steps: withRepeat(buildSteps(item, i > 0 ? plan[i - 1] : null), item), display: item };
+        // 問題番号：問題を持つ項目だけを数える（テーマの案内・残り◯問の知らせは数えない）。
+        // 画面・問題番号バー・声で同じ数字を使うため、表示用の項目に持たせる。
+        // 2周目は1から数え直し、再登場（△✕を3問あとにもう一度など）は元の番号のまま（番号が増えないように）。
+        if (item && item.kind === 'passNote') { qn = 0; seenNo = new Map(); }
+        let no = null;
+        if (item && item.q) {
+          if (item.reappear && seenNo.has(item.q.id)) no = seenNo.get(item.q.id);
+          else { qn += 1; no = qn; if (!seenNo.has(item.q.id)) seenNo.set(item.q.id, no); }
+        }
+        const display = no ? { ...item, qNo: no } : item;
+        return { steps: withRepeat(withQNo(buildSteps(item, i > 0 ? plan[i - 1] : null), item, no), item), display };
       });
     },
-    [plan, readSubject, readHint, reverse, readSide, readChoices, recallMode, skipQuestionText, shuffleChoicesOn, kwMeta, links, settings.pronunciationFixes, outputModeOn, keywordEmphasisOn, newSlowdownOn, answeredIds, rate, settings.audioRec, voices, settings.voiceURI, settings.speechPitch, firstLetterOnly, storyPauseOn, whyOnAnswerOn, ifThenOn, voiceAnswerOn, pureRecallOn, adaptiveGapOn, keiketsuRecallOn, gap, settings.audioSpeech, readingDict, mindmapData, st, homophoneInfo, settings.audioFastAnswerSlow, settings.audioFastSentencePause, readTimes, readExplanation, glossMap] // eslint-disable-line react-hooks/exhaustive-deps
+    [plan, readSubject, readHint, reverse, readSide, readChoices, recallMode, skipQuestionText, shuffleChoicesOn, kwMeta, links, settings.pronunciationFixes, outputModeOn, keywordEmphasisOn, newSlowdownOn, answeredIds, rate, settings.audioRec, voices, settings.voiceURI, settings.speechPitch, firstLetterOnly, storyPauseOn, whyOnAnswerOn, ifThenOn, voiceAnswerOn, pureRecallOn, adaptiveGapOn, keiketsuRecallOn, gap, settings.audioSpeech, readingDict, mindmapData, st, homophoneInfo, settings.audioFastAnswerSlow, settings.audioFastSentencePause, readTimes, readExplanation, glossMap, readQNo, gapByAnswer] // eslint-disable-line react-hooks/exhaustive-deps
   );
   // 構成が同じなら（画面を離れて戻ってきた等）再生位置を保つための署名。
   // 署名には「どの問題をどの順で読むか」を決める条件だけを入れる。読み方だけの設定（聞くだけ／自分で答える・
@@ -2227,6 +2261,7 @@ export default function AudioMode({
       subject: source === 'filter' ? filterSubject : '', genre: source === 'filter' ? filterGenre : '',
       keyword: source === 'filter' ? filterKeyword : '', round: source === 'filter' ? filterRound : '',
       index: snap.index || 0, total: builtPlan.length,
+      qNo: d?.qNo || 0, qTotal: builtPlan.reduce((m, b) => Math.max(m, b.display?.qNo || 0), 0),
       label: (q && q.subject) || '',
       text: (q && q.question) || d?.keyword || '',
       qid: q?.id ?? '',
@@ -2242,7 +2277,7 @@ export default function AudioMode({
     recordAudioHistory({
       subject: source === 'filter' ? filterSubject : '', genre: source === 'filter' ? filterGenre : '',
       keyword: source === 'filter' ? filterKeyword : '', round: source === 'filter' ? filterRound : '',
-      index: 0, total: builtPlan.length, label: '', text: '', done: true,
+      index: 0, total: builtPlan.length, qTotal: builtPlan.reduce((m, b) => Math.max(m, b.display?.qNo || 0), 0), label: '', text: '', done: true,
       target: reviewTarget || null, offset: reviewOffset || 0, at: Date.now(),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2438,10 +2473,10 @@ export default function AudioMode({
     if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
     // 派生#11：スワイプ後に「◯問目に移動しました」と一言トースト（移動したこと自体のフィードバック）。
     if (dx < 0) {
-      if (index < total - 1) { skip(1); onToast?.(`${index + 2} / ${total} へ移動しました`); }
+      if (index < total - 1) { skip(1); onToast?.(`${posLabel(index + 2)}へ移動しました`); }
     } else if (index > 0) {
       skip(-1);
-      onToast?.(`${index} / ${total} へ移動しました`);
+      onToast?.(`${posLabel(index)}へ移動しました`);
     }
   };
   useEffect(() => {
@@ -2557,6 +2592,13 @@ export default function AudioMode({
 
   const total = snap.total || builtPlan.length;
   const index = snap.index;
+  // 別の束を読み込んだら「1問だけリピート」は切る（新しい束の1問目をくり返し続けないように）
+  const repeatSigRef = useRef(snap.planSig);
+  useEffect(() => {
+    if (repeatSigRef.current === snap.planSig) return;
+    repeatSigRef.current = snap.planSig;
+    if (repeatOne) { setRepeatOne(false); onToast?.('別の問題の束に切り替えたので、1問だけリピートを切りました'); }
+  }, [snap.planSig]); // eslint-disable-line react-hooks/exhaustive-deps
   const phase = snap.phase;
   const currentItem = snap.display || builtPlan[index]?.display || builtPlan[0]?.display || null;
   const current = currentItem?.q;
@@ -2691,6 +2733,12 @@ export default function AudioMode({
     }
     return out;
   }, [snap.total, builtPlan.length]);
+  // 問題番号（声の「◯問目」と同じ数字）。位置は1始まり。テーマの案内などの項目は番号を持たない。
+  // エンジンが実際に読んでいる束から引く（△✕の再登場などで画面の束と並びが違う時があるため）
+  const qNoAt = (pos) => { const d = engine.getPlanDisplays()[pos - 1]; return d && d.qNo ? d.qNo : null; };
+  const qTotal = builtPlan.reduce((m, b) => Math.max(m, b.display?.qNo || 0), 0);
+  // トーストなどで使う「◯問目」（番号を持たない案内の項目は位置で）
+  const posLabel = (pos) => (qNoAt(pos) ? `${qNoAt(pos)}問目` : `${pos} / ${snap.total || builtPlan.length} `);
   // ◀▶の行き先（1始まりの問題番号）。今いる問題より前／後ろの区切りのうち、いちばん近いもの
   const markTarget = (dir) => {
     const t = snap.total || builtPlan.length;
@@ -2704,7 +2752,7 @@ export default function AudioMode({
     const n = markTarget(dir);
     if (n == null) return;
     engine.seekTo(n - 1);
-    onToast?.(`${dir < 0 ? '◀' : '▶'} ${n} / ${snap.total || builtPlan.length} へ移動しました`);
+    onToast?.(`${dir < 0 ? '◀' : '▶'} ${qNoAt(n) ? `${qNoAt(n)}問目` : `${n} / ${snap.total || builtPlan.length}`}へ移動しました`);
   };
   const resetToStart = () => {
     engine.resetToStart();
@@ -2891,11 +2939,24 @@ export default function AudioMode({
         // 範囲外の番号（例：全123問で「500問目へ」）は最後へ寄せ、実際に移った番号を知らせる
         else if (cmd.type === 'seek') {
           // 「残り◯問です」の知らせの項目は数えない（以前は知らせを挟んでいると、その数だけ手前の問題へ着いていた）
-          const qIdx = engine.getPlanDisplays().map((d, i) => (d && !['progress', 'intro', 'passNote'].includes(d.kind) ? i : -1)).filter((i) => i >= 0);
-          const qTotal = qIdx.length || total;
-          const n = Math.max(1, Math.min(qTotal, cmd.n));
-          engine.seekTo(qIdx.length ? qIdx[n - 1] : n - 1);
-          onToast?.(n !== cmd.n ? `${cmd.n}問目はないため、${n} / ${qTotal}問目へ移動しました` : `${n} / ${qTotal}問目へ移動しました`);
+          // 画面・声の「◯問目」（問題番号）と同じ数字で移る。2周目を聞いている時は2周目の中で探し、
+          // 再登場（同じ問題をもう一度）の項目には着かない
+          const ds = engine.getPlanDisplays();
+          const maxNo = ds.reduce((m, d) => Math.max(m, (d && d.qNo) || 0), 0);
+          if (maxNo) {
+            const n = Math.max(1, Math.min(maxNo, cmd.n));
+            const curPass = ds[engine.getSnapshot().index]?.pass || 1;
+            let at = ds.findIndex((d) => d && d.qNo === n && !d.reappear && (d.pass || 1) === curPass);
+            if (at < 0) at = ds.findIndex((d) => d && d.qNo === n);
+            engine.seekTo(at);
+            onToast?.(n !== cmd.n ? `${cmd.n}問目はないため、${n}問目（全${maxNo}問）へ移動しました` : `${n}問目（全${maxNo}問）へ移動しました`);
+          } else {
+            const qIdx = ds.map((d, i) => (d && !['progress', 'intro', 'passNote'].includes(d.kind) ? i : -1)).filter((i) => i >= 0);
+            const qt = qIdx.length || total;
+            const n = Math.max(1, Math.min(qt, cmd.n));
+            engine.seekTo(qIdx.length ? qIdx[n - 1] : n - 1);
+            onToast?.(n !== cmd.n ? `${cmd.n}問目はないため、${n} / ${qt}問目へ移動しました` : `${n} / ${qt}問目へ移動しました`);
+          }
         }
         // M25：「もう一度言う」。skip(0)は現在位置を変えずに止めて読み直すだけなので、
         // 新しい読み直しの仕組みは作らずそのまま再利用する。
@@ -4043,15 +4104,24 @@ export default function AudioMode({
     delete cur[term];
     updateSettings({ pronunciationFixes: cur });
   };
-  const addTag = () => {
+  // 問題にタグを付ける（links[q.id].keywords＝自分で付けたタグ。問題データにもとからあるタグ＝q.tags は外せない）。
+  // 以前は「キーワード追加」で付けるだけで、付いているタグが見えず、外すこともできなかった。
+  const addTag = (word) => {
     const q = current;
-    const kw = tagInput.trim();
+    const kw = String(word ?? tagInput).trim().replace(/^#/, '');
     if (!q || !kw) return;
     const cur = (links[q.id]?.keywords) || [];
-    if (!cur.includes(kw)) setLink(q.id, { keywords: [...cur, kw] });
+    if ((q.tags || []).includes(kw) || cur.includes(kw)) { onToast?.(`「${kw}」はもう付いています`); setTagInput(''); return; }
+    setLink(q.id, { keywords: [...cur, kw] });
     setTagInput('');
-    setTagOpen(false);
-    onToast?.(`「${kw}」をキーワードに追加しました`);
+    onToast?.(`🏷️「${kw}」のタグを付けました（検索のキーワードで選べます）`);
+  };
+  const removeTag = (kw) => {
+    const q = current;
+    if (!q) return;
+    const cur = (links[q.id]?.keywords) || [];
+    setLink(q.id, { keywords: cur.filter((k) => k !== kw) });
+    onToast?.(`「${kw}」のタグを外しました`);
   };
 
   if (!isSpeechSupported()) {
@@ -4904,7 +4974,9 @@ export default function AudioMode({
                 {(snap.pass || 1) === 2 && '（2回目）'}
               </span>
               <span className="player-topbar-stats">
-                <span className="now-index">{index + 1} / {total}</span>
+                <span className="now-index">
+                  {currentItem?.qNo ? <><strong>{currentItem.qNo}問目</strong>{` / 全${qTotal}問`}</> : qTotal && ['intro', 'passNote', 'progress'].includes(currentItem?.kind) ? `案内（全${qTotal}問）` : `${index + 1} / ${total}`}
+                </span>
                 {effectiveGoal > 0 && (
                   <span className="now-index">
                     🎯 目標 {Math.min(goalHeardCount, effectiveGoal)} / {effectiveGoal}問
@@ -4935,7 +5007,7 @@ export default function AudioMode({
                     style={{ left: `calc(8px + (100% - 16px) * ${m.ratio})` }}
                     aria-hidden="true"
                   >
-                    <span className="player-seek-mark-label">{m.n}</span>
+                    <span className="player-seek-mark-label">{qNoAt(m.n) || m.n}</span>
                   </div>
                 ))}
                 <input
@@ -4953,7 +5025,7 @@ export default function AudioMode({
                   onKeyUp={commitSeek}
                   onBlur={() => { if (seekPreviewRef.current != null) commitSeek(); }}
                   aria-label="問題番号（ドラッグして移動）"
-                  aria-valuetext={`${seekPreview ?? index + 1}問目 / 全${total}問`}
+                  aria-valuetext={`${qNoAt(seekPreview ?? index + 1) || (seekPreview ?? index + 1)}問目 / 全${qTotal || total}問`}
                   style={{
                     background: `linear-gradient(to right, #fff ${((seekPreview ?? index + 1) - 1) / (total - 1) * 100}%, rgba(255,255,255,0.18) ${((seekPreview ?? index + 1) - 1) / (total - 1) * 100}%)`,
                   }}
@@ -4961,15 +5033,15 @@ export default function AudioMode({
                 {seekPreview != null && (() => {
                   const r = (seekPreview - 1) / (total - 1);
                   // 右端に近い時は吹き出しを左上へ（はみ出さない）
-                  const flip = r > 0.82;
+                  const flip = r > 0.6;
                   return (
                     <div
                       className={`player-seek-bubble${flip ? ' flip' : ''}`}
                       style={{ left: `calc(8px + (100% - 16px) * ${r})` }}
                       aria-hidden="true"
                     >
-                      {seekPreview}
-                      <small>/{total}</small>
+                      {qNoAt(seekPreview) ? `${qNoAt(seekPreview)}問目` : seekPreview}
+                      <small>{qNoAt(seekPreview) ? `/${qTotal}` : `/${total}`}</small>
                     </div>
                   );
                 })()}
@@ -5199,16 +5271,33 @@ export default function AudioMode({
               <button className={`chip ${readTimes === 1 ? 'active' : ''}`} aria-pressed={readTimes === 1} onClick={() => { if (readTimes !== 1) { updateSettings({ audioReadTimes: 1 }); onToast?.('1回読んだら次の問題へ進みます（次の問題から）'); } }}>1️⃣ 1回で次へ</button>
               <button className={`chip ${readTimes === 2 ? 'active' : ''}`} aria-pressed={readTimes === 2} onClick={() => { if (readTimes !== 2) { updateSettings({ audioReadTimes: 2 }); onToast?.('2回続けて読んでから次の問題へ進みます（次の問題から）'); } }}>2️⃣ 2回続けて次へ</button>
             </div>
+            <div className="chip-row player-read-row" role="group" aria-label="1問だけリピート">
+              <button className={`chip ${repeatOne ? 'active' : ''}`} aria-pressed={repeatOne} onClick={() => {
+                const v = !repeatOne;
+                setRepeatOne(v);
+                onToast?.(v ? `🔂 1問だけリピート：${currentItem?.qNo ? `${currentItem.qNo}問目` : 'この問題'}を、切るまでくり返します` : '1問だけリピートを切りました。次の問題へ進みます');
+              }}>🔂 1問だけリピート{repeatOne ? '中' : ''}</button>
+            </div>
             {/* 四択の選択肢を声で読むか・解説を声で読むか（どちらも読み方だけの設定。今の位置のまま次の問題から効く） */}
             <div className="chip-row player-read-row" role="group" aria-label="四択の選択肢を読むか">
               <span className="player-speed-label" aria-hidden="true">選択肢</span>
-              <button className={`chip ${readChoices ? 'active' : ''}`} aria-pressed={readChoices} aria-label="四択の選択肢を読む" onClick={() => { if (!readChoices) { setReadChoices(true); onToast?.('四択の選択肢も読みます。読み終えてから3秒考える間をとります（次の問題から）'); } }}>🔢 読む</button>
+              <button className={`chip ${readChoices ? 'active' : ''}`} aria-pressed={readChoices} aria-label="四択の選択肢を読む" onClick={() => { if (!readChoices) { setReadChoices(true); onToast?.('四択の選択肢も読みます。読み終えてから考える間をとります（次の問題から）'); } }}>🔢 読む</button>
               <button className={`chip ${!readChoices ? 'active' : ''}`} aria-pressed={!readChoices} aria-label="四択の選択肢を読まない" onClick={() => { if (readChoices) { setReadChoices(false); onToast?.('四択の選択肢は読まず、画面にだけ出します（次の問題から）'); } }}>🔇 読まない</button>
             </div>
             <div className="chip-row player-read-row" role="group" aria-label="解説を読むか">
               <span className="player-speed-label" aria-hidden="true">解説</span>
               <button className={`chip ${readExplanation ? 'active' : ''}`} aria-pressed={readExplanation} aria-label="解説を読む" onClick={() => { if (!readExplanation) { updateSettings({ audioReadExplanation: true }); onToast?.('正解のあとに解説も読みます（次の問題から）'); } }}>📖 読む</button>
               <button className={`chip ${!readExplanation ? 'active' : ''}`} aria-pressed={!readExplanation} aria-label="解説を読まない" onClick={() => { if (readExplanation) { updateSettings({ audioReadExplanation: false }); onToast?.('解説は読まず、正解だけ読んで次へ進みます。解説は画面に出ます（次の問題から）'); } }}>⏩ 読まない</button>
+            </div>
+            <div className="chip-row player-read-row" role="group" aria-label="考える間">
+              <span className="player-speed-label" aria-hidden="true">考える間</span>
+              <button className={`chip ${gapByAnswer ? 'active' : ''}`} aria-pressed={gapByAnswer} onClick={() => { if (!gapByAnswer) { updateSettings({ audioGapByAnswer: true }); onToast?.('答えに合わせて考える間を変えます：単語3秒・1文6秒・3つ以上の列挙10秒・○×2秒（次の問題から）'); } }}>⏱ 答えに合わせる</button>
+              <button className={`chip ${!gapByAnswer ? 'active' : ''}`} aria-pressed={!gapByAnswer} onClick={() => { if (gapByAnswer) { updateSettings({ audioGapByAnswer: false }); onToast?.('考える間を今までどおりにします（四択3秒・ほかは設定の秒数。次の問題から）'); } }}>いつも同じ</button>
+            </div>
+            <div className="chip-row player-read-row" role="group" aria-label="問題番号を読むか">
+              <span className="player-speed-label" aria-hidden="true">番号</span>
+              <button className={`chip ${readQNo ? 'active' : ''}`} aria-pressed={readQNo} aria-label="問題番号を読む" onClick={() => { if (!readQNo) { updateSettings({ audioReadQNo: true }); onToast?.('問題の前に「◯問目」と読みます（次の問題から）'); } }}>🔢 読む</button>
+              <button className={`chip ${!readQNo ? 'active' : ''}`} aria-pressed={!readQNo} aria-label="問題番号を読まない" onClick={() => { if (readQNo) { updateSettings({ audioReadQNo: false }); onToast?.('問題番号は読まず、画面にだけ出します（次の問題から）'); } }}>🔇 読まない</button>
             </div>
             {(pureRecallOn && readChoices) && <div className="hint">完全想起モードの間は、選択肢を読まない設定になります。</div>}
             {mode === 6 && <div className="hint">いまの読み方（選択肢読み上げ→解答）は、この切り替えに関係なく選択肢を読みます。</div>}
@@ -5359,7 +5448,7 @@ export default function AudioMode({
                   <button className="btn ghost sm" onClick={toggleCurrentBookmark}>
                     {bookmarks[current.id] ? '★ ブックマーク済み' : '☆ ブックマーク'}
                   </button>
-                  <button className="btn ghost sm" onClick={() => setTagOpen((v) => !v)}>🔗 キーワード追加</button>
+                  <button className="btn ghost sm" aria-expanded={tagOpen} onClick={() => setTagOpen((v) => !v)}>🏷️ タグ{curTags.length ? `（${curTags.length}）` : ''}</button>
                   <button className="btn ghost sm" aria-expanded={unknownOpen} onClick={() => setUnknownOpen((v) => !v)}>❓ 分からない言葉</button>
                 </div>
                 {unknownOpen && (
@@ -5538,18 +5627,43 @@ export default function AudioMode({
                 <button className="btn sm primary" onClick={() => { addPronunciationFix(); setPfQuickOpen(false); }}>登録</button>
               </div>
             )}
-            {current && tagOpen && (
-              <div className="kw-add" style={{ marginTop: 8 }}>
-                <input
-                  type="text"
-                  value={tagInput}
-                  onChange={(e) => setTagInput(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && addTag()}
-                  placeholder="この問題に付けるキーワード"
-                />
-                <button className="btn sm primary" onClick={addTag}>追加</button>
-              </div>
-            )}
+            {current && tagOpen && (() => {
+              const own = current.tags || [];
+              const mine = (links[current.id]?.keywords || []).filter((k) => !own.includes(k));
+              // 前に自分で付けたことのあるタグ（よく使う順）。この問題にまだ付いていないものだけ
+              const counts = {};
+              Object.values(links || {}).forEach((l) => (l?.keywords || []).forEach((k) => { counts[k] = (counts[k] || 0) + 1; }));
+              const recent = Object.keys(counts).filter((k) => !own.includes(k) && !mine.includes(k)).sort((a, b) => counts[b] - counts[a]).slice(0, 8);
+              return (
+                <div className="card" style={{ marginTop: 8 }}>
+                  <div className="hint" style={{ marginBottom: 4 }}>🏷️ この問題のタグ（付けたタグは、検索の「キーワード」で選んでこの問題だけ集めて聞けます）</div>
+                  <div className="chip-row" style={{ flexWrap: 'wrap' }}>
+                    {own.map((k) => <span key={`o-${k}`} className="chip" title="問題にもとから付いているタグ（外せません）">{k}</span>)}
+                    {mine.map((k) => (
+                      <button key={`m-${k}`} type="button" className="chip active" aria-label={`タグ「${k}」を外す`} onClick={() => removeTag(k)}>{k} ✕</button>
+                    ))}
+                    {!own.length && !mine.length && <span className="hint">まだタグはありません</span>}
+                  </div>
+                  <div className="kw-add" style={{ marginTop: 6 }}>
+                    <input
+                      type="text"
+                      value={tagInput}
+                      onChange={(e) => setTagInput(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) addTag(); }}
+                      placeholder="付けるタグ（例：苦手・明日もう一度）"
+                      aria-label="この問題に付けるタグ"
+                    />
+                    <button className="btn sm primary" onClick={() => addTag()}>付ける</button>
+                  </div>
+                  {recent.length > 0 && (
+                    <div className="chip-row" style={{ flexWrap: 'wrap', marginTop: 6 }}>
+                      <span className="hint">前に付けたタグ：</span>
+                      {recent.map((k) => <button key={`r-${k}`} type="button" className="chip" onClick={() => addTag(k)}>＋{k}</button>)}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* 今のセッションの弱点分析（△・✕ をつけた問題から、ジャンル・キーワードの傾向を出す） */}
@@ -5672,7 +5786,7 @@ export default function AudioMode({
                 )}
                 <label className="section-label" style={{ marginTop: 6 }}>今回はどれだけ読みますか？（所要時間は目安）</label>
                 <div className="sess-targets">
-                  {SESSION_TARGETS.map((t) => {
+                  {AUDIO_TARGETS.map((t) => {
                     const estSec = (readTimes * estimateAudioSeconds(Math.min(t, n), { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }));
                     return (
                       <button
@@ -6055,7 +6169,7 @@ export default function AudioMode({
                 <p style={{ margin: '0 0 8px', fontWeight: 700 }}>対象の目安：{n}問</p>
                 <label className="section-label" style={{ marginTop: 0 }}>今回はどれだけ読みますか？</label>
                 <div className="sess-targets">
-                  {SESSION_TARGETS.map((t) => {
+                  {AUDIO_TARGETS.map((t) => {
                     const estSec = (readTimes * estimateAudioSeconds(Math.min(t, n), { rate: spokenRate, gapSeconds: estGap, nextGapSeconds: estNextGap, pace: audioPace }));
                     return (
                       <button
@@ -6615,7 +6729,7 @@ export default function AudioMode({
                 />
                 <span className="range-val">{gap}秒</span>
               </div>
-              <div className="hint">解答を思い出す時間として使えます。四択の問題は、選択肢を画面に出したうえで3秒で固定です（○×問題・比較・数字などはこの設定に従います）。</div>
+              <div className="hint">解答を思い出す時間として使えます。プレーヤーの「考える間」が「答えに合わせる」の時は、答えの種類で決まります（単語3秒・1文6秒・3つ以上の列挙10秒・○×2秒）。「いつも同じ」の時は、四択が3秒、○×・比較・数字などはこの設定に従います。</div>
             </div>
             <div className="field" style={{ marginTop: 12, marginBottom: 0 }}>
               <label>解答・解説のあと、次の問題まで待つ時間（秒）</label>

@@ -245,6 +245,19 @@ export function firstNumberReading(text, toKana) {
   return Number.isFinite(n) ? toKana(n) : '';
 }
 
+// 数字が2つ以上ある答え（「第1から2腰椎」「120日、脾臓」）は、最初の数字だけ読むと「いち。」のように
+// 何の数か分からなかった。数字をすべて読みに直した答えの文を返す（小数は「てん」）。数字が無ければ空。
+export function numbersReading(text, toKana) {
+  const str = String(text || '').replace(/[０-９．]/g, (c) => (c === '．' ? '.' : String.fromCharCode(c.charCodeAt(0) - 0xfee0)));
+  const runs = str.match(/[0-9]+(\.[0-9]+)?/g) || [];
+  if (!runs.length) return '';
+  if (runs.length === 1) return firstNumberReading(str, toKana);
+  return str.replace(/([0-9]+)(\.([0-9]+))?/g, (m0, a, b, c) => {
+    const head = toKana(Number(a));
+    return c ? `${head}てん${c.split('').map((d) => toKana(Number(d))).join('')}` : head;
+  });
+}
+
 // 1回の中で2周：1周目のあとに「2周目です」を挟み、問題だけをもう一度（2周目は速く・間を短く）
 export function twoPass(items) {
   const second = items.filter((it) => it && it.kind !== 'progress' && it.kind !== 'intro').map((it) => ({ ...it, pass: 2, intro: undefined }));

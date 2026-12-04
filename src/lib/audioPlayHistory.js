@@ -39,6 +39,12 @@ export function normalizeEntry(e) {
     // 最後まで聞き終えた印。次は最初から始める（最後の1問だけ再生して終わらないように）。
     done: !!e.done,
   };
+  // 問題番号（画面・声の「◯問目」と同じ数字）。テーマの案内などを挟む束では位置と1つずれるため別に持つ
+  const qn = Number(e.qNo); const qt = Number(e.qTotal);
+  if (Number.isFinite(qt) && qt > 0) {
+    entry.qTotal = Math.floor(qt);
+    if (Number.isFinite(qn) && qn > 0 && qn <= qt) entry.qNo = Math.floor(qn);
+  }
   // 件数しぼり込み（10・60・300・900）と「もう一度」の位置。以前は持っていなかったため、
   // 今の件数が記録と違うと（例：記録は全123問・今は10問）聞いていた問題が束に入らず、別の位置へ着いていた。
   // 古い履歴（持っていないもの）は「分からない」として今の設定を変えない。
@@ -117,8 +123,9 @@ export function historyTitle(e) {
 
 export function positionText(e) {
   if (!e || !(e.total > 0)) return '';
-  if (e.done) return `全${e.total}問・聞き終えた`;
+  if (e.done) return `全${e.qTotal || e.total}問・聞き終えた`;
   if (e.kind === 'review') return `${e.index + 1} / ${e.total}（聞いた${heardCount(e)}問）`;
+  if (e.qNo && e.qTotal) return `${e.qNo}問目 / 全${e.qTotal}問`;
   return `${e.index + 1} / ${e.total}`;
 }
 

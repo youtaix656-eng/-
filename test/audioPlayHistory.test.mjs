@@ -137,3 +137,11 @@ t3('件数しぼり込みの記録は残り、持っていない古い履歴に�
   const c = ne2({ subject: '解剖学', index: 3, total: 10 });
   assert3.equal('target' in c, false);
 });
+
+test('再生履歴は問題番号（◯問目 / 全◯問）で出す', async () => {
+  const h = await import('../src/lib/audioPlayHistory.js');
+  const e = h.normalizeEntry({ index: 5, total: 21, qNo: 5, qTotal: 20, subject: '解剖学' });
+  assert.equal(h.positionText(e), '5問目 / 全20問');
+  assert.equal(h.positionText(h.normalizeEntry({ index: 0, total: 21, qTotal: 20, done: true })), '全20問・聞き終えた');
+  assert.equal(h.positionText(h.normalizeEntry({ index: 5, total: 21 })), '6 / 21');
+});

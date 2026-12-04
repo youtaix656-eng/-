@@ -39,7 +39,11 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
     : last.done ? '▶ で最初から再生'
       : last.kind === 'review' ? `▶ でまだ聞いていない${last.total - (last.heard || []).length}問を再生`
       : ((last.text || '').length > 30 ? last.text.slice(0, 30) + '…' : (last.text || ''));
-  const pos = live ? (snap.total > 0 ? `${snap.index + 1} / ${snap.total}` : '') : positionText(last);
+  // 問題番号（音声学習の画面・声の「◯問目」と同じ数字。テーマの案内などは番号を持たないので位置で出す）
+  const qTotal = live ? engine.getPlanDisplays().reduce((m, d) => Math.max(m, (d && d.qNo) || 0), 0) : 0;
+  const pos = live
+    ? (snap.display?.qNo && qTotal ? `${snap.display.qNo}問目 / 全${qTotal}問` : snap.total > 0 ? `${snap.index + 1} / ${snap.total}` : '')
+    : positionText(last);
 
   const jump = (entry, autoPlay) => { setOpen(false); onJump?.(entry, autoPlay); };
 
