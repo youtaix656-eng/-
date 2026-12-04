@@ -30,7 +30,7 @@ let state = {
 };
 
 let plan = []; // [{ steps:[{phase, say?, wait?(ms), waitGap?:true|'cap2'}], display }]
-const settings = { rate: 1, pitch: 1, volume: 1, gapSeconds: 2, nextGapSeconds: 1, voice: null, loop: false, cloneVoice: null, wakeLockEnabled: true, gapFollowRate: false, repeatOne: false };
+const settings = { rate: 1, pitch: 1, volume: 1, gapSeconds: 2, nextGapSeconds: 1, voice: null, loop: false, cloneVoice: null, wakeLockEnabled: true, gapFollowRate: false, repeatOne: false, repeatRange: null };
 // 倍速に合わせて「間」も縮める（既定オフ）。3倍・4倍で読み上げだけ速くても、間が等速のままだと
 // 全体はほとんど速くならない。縮めても0.3秒より短くはしない（考える間が無くなるため）。
 function scaledMs(ms) {
@@ -366,7 +366,12 @@ async function runFrom(start) {
       completedSeq += 1;
       emit({ completedId: plan[i]?.display?.q?.id ?? null, completedSeq });
       // 1問だけリピート（settings.repeatOne）：止めるか切るまで同じ問題を読み直す
-      if (!settings.repeatOne) i += 1;
+      // 範囲をくり返す（settings.repeatRange = {from, to}。束の中の位置）：範囲の中にいる間だけ、
+      // 最後まで来たら範囲の最初へ戻る。⏭や問題番号バーで範囲の外へ出たら、ふつうに進む。
+      const rr = settings.repeatRange;
+      if (settings.repeatOne) { /* 同じ問題をもう一度 */ }
+      else if (rr && i >= rr.from && i <= rr.to) i = i >= rr.to ? rr.from : i + 1;
+      else i += 1;
     }
     if (!settings.loop && i >= plan.length && running) {
       stop();

@@ -967,7 +967,13 @@ export default function AudioMode({
   // 1問だけリピート：止めるか切るまで同じ問題を読み直す（この画面にいる間だけ。保存しない）
   const [repeatOne, setRepeatOne] = useState(false);
   useEffect(() => { engine.configure({ repeatOne }); }, [repeatOne]);
-  useEffect(() => () => engine.configure({ repeatOne: false }), []);
+  useEffect(() => () => engine.configure({ repeatOne: false, repeatRange: null }), []);
+  // 範囲をくり返す（A-Bリピート）：問題番号で「◯問目〜◯問目」を選び、その間だけくり返す（この画面にいる間だけ。保存しない）
+  const [rangeOpen, setRangeOpen] = useState(false);
+  const [rangeFrom, setRangeFrom] = useState('');
+  const [rangeTo, setRangeTo] = useState('');
+  const [repeatRange, setRepeatRange] = useState(null); // {a, b, from, to}：a/b＝問題番号、from/to＝束の中の位置
+  useEffect(() => { engine.configure({ repeatRange: repeatRange ? { from: repeatRange.from, to: repeatRange.to } : null }); }, [repeatRange]);
   // 答えの種類で考える間を変える（settings.audioGapByAnswer。既定オン）
   const gapByAnswer = settings.audioGapByAnswer !== false;
   const [firstLetterOnly, setFirstLetterOnly] = useState(false); // #3 頭文字法（選択肢の頭文字だけ読む）
@@ -2598,6 +2604,7 @@ export default function AudioMode({
     if (repeatSigRef.current === snap.planSig) return;
     repeatSigRef.current = snap.planSig;
     if (repeatOne) { setRepeatOne(false); onToast?.('別の問題の束に切り替えたので、1問だけリピートを切りました'); }
+    if (repeatRange) { setRepeatRange(null); onToast?.('別の問題の束に切り替えたので、範囲のくり返しを切りました'); }
   }, [snap.planSig]); // eslint-disable-line react-hooks/exhaustive-deps
   const phase = snap.phase;
   const currentItem = snap.display || builtPlan[index]?.display || builtPlan[0]?.display || null;
@@ -2738,6 +2745,38 @@ export default function AudioMode({
   const qNoAt = (pos) => { const d = engine.getPlanDisplays()[pos - 1]; return d && d.qNo ? d.qNo : null; };
   const qTotal = builtPlan.reduce((m, b) => Math.max(m, b.display?.qNo || 0), 0);
   // トーストなどで使う「◯問目」（番号を持たない案内の項目は位置で）
+  // 問題番号 a〜b を、束の中の位置（from〜to）に直す。2周などで同じ番号が2回出る時は、
+  // 今いる周（今の位置から前へたどって最初に a が出る所）を使う。見つからなければ最初の a。
+  const rangeToPositions = (a, b) => {
+    const ds = engine.getPlanDisplays();
+    const starts = [];
+    ds.forEach((d, i) => { if (d?.qNo === a) starts.push(i); });
+    if (!starts.length) return null;
+    const cur = engine.getSnapshot().index;
+    let from = starts[0];
+    for (const st of starts) if (st <= cur) from = st;
+    let to = from;
+    for (let i = from + 1; i < ds.length; i++) {
+      const n = ds[i]?.qNo;
+      if (n == null) continue; // 案内の項目は範囲の中に含めてよい
+      if (n < a || n > b) break; // 次の周へ入った・範囲を過ぎた
+      to = i;
+    }
+    return { from, to };
+  };
+  const startRangeRepeat = () => {
+    const a = Math.floor(Number(rangeFrom)); const b = Math.floor(Number(rangeTo));
+    if (!(a >= 1) || !(b >= 1) || a > qTotal || b > qTotal) { onToast?.(`問題番号は1〜${qTotal}で選んでください`); return; }
+    if (a > b) { onToast?.('「から」の番号は「まで」の番号以下にしてください'); return; }
+    const pos = rangeToPositions(a, b);
+    if (!pos) { onToast?.(`${a}問目が見つかりませんでした`); return; }
+    setRepeatOne(false);
+    setRepeatRange({ a, b, ...pos });
+    const cur = engine.getSnapshot().index;
+    if (cur < pos.from || cur > pos.to) engine.seekTo(pos.from);
+    onToast?.(`🔁 ${a}問目〜${b}問目を、切るまでくり返します`);
+  };
+  const stopRangeRepeat = () => { setRepeatRange(null); onToast?.('範囲のくり返しを切りました。ふつうに次へ進みます'); };
   const posLabel = (pos) => (qNoAt(pos) ? `${qNoAt(pos)}問目` : `${pos} / ${snap.total || builtPlan.length} `);
   // ◀▶の行き先（1始まりの問題番号）。今いる問題より前／後ろの区切りのうち、いちばん近いもの
   const markTarget = (dir) => {
@@ -5070,6 +5109,9 @@ export default function AudioMode({
                   ? '数値'
                   : '')}
             </div>
+            {((current?.subject || filterSubject) === '経絡経穴概論' || source === 'bodyLocation') && (
+              <div className="hint dual-coding-hint">💡 経穴は、図を見てから音声で覚えると残りやすいとされています（言葉と絵の2つの形で覚えると、思い出す手がかりが増えるという考え方＝二重符号化。資料の記載で、元の研究は確かめていません）</div>
+            )}
             {current?.image && <img className="now-image" src={current.image} alt="問題の図" loading="lazy" />}
             {current && needsFigureWarning(current) && (
               <div className="inline-note" style={{ color: 'var(--warn, #b06a00)' }}>
@@ -5275,9 +5317,45 @@ export default function AudioMode({
               <button className={`chip ${repeatOne ? 'active' : ''}`} aria-pressed={repeatOne} onClick={() => {
                 const v = !repeatOne;
                 setRepeatOne(v);
+                if (v && repeatRange) setRepeatRange(null);
                 onToast?.(v ? `🔂 1問だけリピート：${currentItem?.qNo ? `${currentItem.qNo}問目` : 'この問題'}を、切るまでくり返します` : '1問だけリピートを切りました。次の問題へ進みます');
               }}>🔂 1問だけリピート{repeatOne ? '中' : ''}</button>
+              {qTotal >= 2 && (
+                <button className={`chip ${repeatRange || rangeOpen ? 'active' : ''}`} aria-pressed={!!repeatRange} aria-expanded={rangeOpen} onClick={() => {
+                  if (!rangeOpen && !repeatRange) {
+                    const now = currentItem?.qNo || 1;
+                    setRangeFrom(String(now));
+                    setRangeTo(String(Math.min(qTotal, now + 4)));
+                  }
+                  setRangeOpen((o) => !o);
+                }}>🔁 範囲をくり返す{repeatRange ? `（${repeatRange.a}〜${repeatRange.b}問目）` : ''}</button>
+              )}
             </div>
+            {rangeOpen && qTotal >= 2 && (
+              <div className="range-repeat-box" role="group" aria-label="くり返す範囲を問題番号で選ぶ">
+                <div className="range-repeat-row">
+                  <label>
+                    <span>から</span>
+                    <input type="number" inputMode="numeric" min={1} max={qTotal} value={rangeFrom} onChange={(e) => setRangeFrom(e.target.value)} aria-label="くり返す最初の問題番号" />
+                    <span>問目</span>
+                  </label>
+                  <label>
+                    <span>まで</span>
+                    <input type="number" inputMode="numeric" min={1} max={qTotal} value={rangeTo} onChange={(e) => setRangeTo(e.target.value)} aria-label="くり返す最後の問題番号" />
+                    <span>問目</span>
+                  </label>
+                </div>
+                <div className="chip-row">
+                  <button className="chip" onClick={() => { if (currentItem?.qNo) setRangeFrom(String(currentItem.qNo)); }}>今の問題を「から」に</button>
+                  <button className="chip" onClick={() => { if (currentItem?.qNo) setRangeTo(String(currentItem.qNo)); }}>今の問題を「まで」に</button>
+                </div>
+                <div className="btn-row">
+                  <button className="btn sm primary" onClick={startRangeRepeat}>🔁 この範囲をくり返す</button>
+                  {repeatRange && <button className="btn sm" onClick={stopRangeRepeat}>くり返しを切る</button>}
+                </div>
+                <div className="hint">全{qTotal}問のうち、選んだ範囲を最後まで読んだら最初へ戻ります。⏭や問題番号バーで範囲の外へ移ると、ふつうに進みます。</div>
+              </div>
+            )}
             {/* 四択の選択肢を声で読むか・解説を声で読むか（どちらも読み方だけの設定。今の位置のまま次の問題から効く） */}
             <div className="chip-row player-read-row" role="group" aria-label="四択の選択肢を読むか">
               <span className="player-speed-label" aria-hidden="true">選択肢</span>

@@ -4160,3 +4160,12 @@ code.block {
 .player .player-speed-fine { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 4px 0 0; }
 .player .player-speed-fine .chip { min-width: 40px; min-height: 32px; font-size: 16px; padding: 2px 10px; }
 .player .player-speed-val { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 52px; text-align: center; }
+/* 範囲をくり返す（A-Bリピート）の問題番号の選択 */
+.player .range-repeat-box { margin: 8px 0 0; padding: 8px 10px; border: 1px solid rgba(255,255,255,0.25); border-radius: 10px; }
+.player .range-repeat-row { display: flex; flex-wrap: wrap; gap: 8px 14px; justify-content: center; }
+.player .range-repeat-row label { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; font-size: 14px; width: auto; margin: 0; }
+.player .range-repeat-row label span { white-space: nowrap; }
+.player .range-repeat-row input { width: 4.6em; padding: 6px; font-size: 16px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.4); background: rgba(255,255,255,0.08); color: inherit; text-align: center; }
+.player .range-repeat-box .chip-row, .player .range-repeat-box .btn-row { justify-content: center; margin-top: 6px; }
+.player .range-repeat-box .hint { margin-top: 6px; }
+.player .dual-coding-hint { margin: 4px 0; }
