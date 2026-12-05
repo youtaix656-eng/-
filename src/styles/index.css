@@ -4169,3 +4169,12 @@ code.block {
 .player .range-repeat-box .chip-row, .player .range-repeat-box .btn-row { justify-content: center; margin-top: 6px; }
 .player .range-repeat-box .hint { margin-top: 6px; }
 .player .dual-coding-hint { margin: 4px 0; }
+/* 耳学ガイド（音声学習の画面・タップで開く） */
+.ear-guide-card { padding: 8px 12px; }
+.ear-guide-toggle { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; background: none; border: 0; color: inherit; font-size: 15px; font-weight: 700; padding: 6px 0; text-align: left; cursor: pointer; }
+.ear-guide-lead { font-size: 14px; line-height: 1.7; margin: 6px 0 8px; }
+.ear-guide-sec { border-top: 1px solid var(--border); padding: 6px 0; }
+.ear-guide-sec > summary { font-weight: 700; cursor: pointer; padding: 6px 0; }
+.ear-guide-list { margin: 4px 0 6px; padding-left: 1.1em; font-size: 14px; line-height: 1.65; }
+.ear-guide-list li { margin-bottom: 6px; }
+.ear-guide-how { color: var(--text-sub); }

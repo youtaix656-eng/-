@@ -13,6 +13,7 @@ import { useSpeechText } from '../lib/speechTextLoader.js';
 
 const SpeechStyleCard = lazy(() => import('./SpeechStyleCard.jsx'));
 const RecStudyCard = lazy(() => import('./RecStudyCard.jsx'));
+const EarGuideCard = lazy(() => import('./EarGuideCard.jsx'));
 // 「この言葉が分からない」（2026-12-01）。押した時に読み込む
 const UnknownWordsList = lazy(() => import('./UnknownWordsCard.jsx'));
 const UnknownWordPicker = lazy(() => import('./UnknownWordsCard.jsx').then((m) => ({ default: m.UnknownWordPicker })));
@@ -966,6 +967,8 @@ export default function AudioMode({
   const readExplanation = settings.audioReadExplanation !== false;
   // 1問だけリピート：止めるか切るまで同じ問題を読み直す（この画面にいる間だけ。保存しない）
   const [repeatOne, setRepeatOne] = useState(false);
+  // 耳学ガイド（効果・メリット・デメリット）：押した時だけ開いて読み込む
+  const [earGuideOpen, setEarGuideOpen] = useState(false);
   useEffect(() => { engine.configure({ repeatOne }); }, [repeatOne]);
   useEffect(() => () => engine.configure({ repeatOne: false, repeatRange: null }), []);
   // 範囲をくり返す（A-Bリピート）：問題番号で「◯問目〜◯問目」を選び、その間だけくり返す（この画面にいる間だけ。保存しない）
@@ -4307,6 +4310,17 @@ export default function AudioMode({
           onEye={(target) => { updateRec({ lastEyeAt: Date.now() }); onNavigate && onNavigate(target); }}
         />
       </Suspense>
+
+      <div className="card ear-guide-card" style={{ marginBottom: 10 }}>
+        <button type="button" className="ear-guide-toggle" aria-expanded={earGuideOpen} onClick={() => setEarGuideOpen((o) => !o)}>
+          📖 耳学ガイド（効果・メリット・デメリット）<span aria-hidden="true">{earGuideOpen ? '▲' : '▼'}</span>
+        </button>
+        {earGuideOpen && (
+          <Suspense fallback={<p className="hint">読み込み中…</p>}>
+            <EarGuideCard />
+          </Suspense>
+        )}
+      </div>
 
       {builtPlan.length > 0 && (
         <button type="button" className="btn ghost sm block" style={{ marginBottom: 10 }} onClick={() => scrollToEl(playerRef.current)}>
