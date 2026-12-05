@@ -55,6 +55,7 @@ const MindMap = lazy(() => import('./components/MindMap.jsx'));
 const PastExamTrends = lazy(() => import('./components/PastExamTrends.jsx'));
 const TableOfContents = lazy(() => import('./components/TableOfContents.jsx'));
 const Toc = lazy(() => import('./components/Toc.jsx'));
+const SubjectIndex = lazy(() => import('./components/SubjectIndex.jsx'));
 const UnreadPages = lazy(() => import('./components/UnreadPages.jsx'));
 const MistakeNote = lazy(() => import('./components/MistakeNote.jsx'));
 const Roadmap = lazy(() => import('./components/Roadmap.jsx'));
@@ -162,6 +163,7 @@ const VIEW_TITLES = {
   g100guide: 'G-100 1〜100周ガイド',
   toc: '目次',
   glossary: '用語集（目次・索引）',
+  subjectindex: '科目別 索引・辞書',
   settings: '設定',
 };
 
@@ -273,6 +275,7 @@ export default function App() {
   const [focusFlashcardKeyword, setFocusFlashcardKeyword] = useState(null);
   const [focusMnemonicKeyword, setFocusMnemonicKeyword] = useState(null);
   const [focusGlossaryTerm, setFocusGlossaryTerm] = useState(null);
+  const [subjectIndexSubject, setSubjectIndexSubject] = useState('医療概論');
   const [ocrInitialImage, setOcrInitialImage] = useState(null);
   const [focusGraphConcept, setFocusGraphConcept] = useState(null);
   const [focusRoadmapLevel, setFocusRoadmapLevel] = useState(null);
@@ -804,6 +807,17 @@ export default function App() {
               setAudioReview(true);
               setView('audio');
             }}
+            onOpenGlossaryTerm={openGlossaryTerm}
+            onOpenSubjectIndex={(s) => { setSubjectIndexSubject(s); setView('subjectindex'); }}
+          />
+        );
+      case 'subjectindex':
+        return (
+          <SubjectIndex
+            store={store}
+            subject={subjectIndexSubject}
+            onChangeSubject={setSubjectIndexSubject}
+            onStartCustomQuiz={startCustomQuiz}
             onOpenGlossaryTerm={openGlossaryTerm}
           />
         );

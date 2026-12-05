@@ -3,7 +3,7 @@ import { overallStats, studyStreak, subjectBalanceWarning, formatPercent } from 
 import { estimateLevel } from '../lib/learnerLevel.js';
 import { todayFocusSubjects } from '../lib/todayFocus.js';
 import { isNowBestTime } from '../lib/timeOfDay.js';
-import { scopeCoverage } from '../data/examScope.js';
+import { scopeCoverage, SUBJECT_TAG_NAMES } from '../data/examScope.js';
 import { daysUntil, formatExamDate } from '../lib/gamify.js';
 import { loadQuizProgress, clearQuizProgress, loadSyncMeta, loadExamProgress, clearExamProgress, loadGlossaryExtra, loadGlossaryRemovedIds } from '../lib/storage.js';
 import { loadNextTask, clearNextTask } from '../lib/nextTask.js';
@@ -89,7 +89,7 @@ function fmtRemainTime(sec) {
 
 const SYNC_STALE_MS = 3 * 24 * 60 * 60 * 1000; // 3日
 
-export default function Home({ store, onNavigate, onResumeQuiz, installPrompt, onInstall, onJumpToRoadmapLevel, onStartSubjectQuiz, onQuickReview, onGoAudioReview, onOpenGlossaryTerm }) {
+export default function Home({ store, onNavigate, onResumeQuiz, installPrompt, onInstall, onJumpToRoadmapLevel, onStartSubjectQuiz, onQuickReview, onGoAudioReview, onOpenGlossaryTerm, onOpenSubjectIndex }) {
   const { questions, history, reviewQuestions, dueReviewQuestions, session, unread, settings, srs, cloudSyncStatus, reviewZeroLog, examResults } = store;
 
   // 直近の同期試行が失敗続きでも、実際に最後に成功したのがいつかを別途持っておく
@@ -968,6 +968,17 @@ export default function Home({ store, onNavigate, onResumeQuiz, installPrompt, o
               ))}
             </ul>
           )}
+        </div>
+
+        <div className="menu-item wide subject-shelf">
+          <span className="title">📚 科目別 索引・辞書の棚</span>
+          <div className="subject-shelf-books">
+            {SUBJECT_TAG_NAMES.map((s, i) => (
+              <button key={s} type="button" className="subject-shelf-book" onClick={() => onOpenSubjectIndex?.(s)}>
+                <span className="sidx-no">{i + 1}</span>{s}
+              </button>
+            ))}
+          </div>
         </div>
 
         <button className="menu-item wide featured" onClick={() => onNavigate('analytics')}>

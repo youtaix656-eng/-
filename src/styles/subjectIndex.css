@@ -1,0 +1,26 @@
+.subject-index .sidx-shelf { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; }
+.subject-index .sidx-book { flex: 0 0 auto; white-space: nowrap; }
+.subject-index .sidx-book.active { border-color: var(--text); font-weight: 700; }
+.subject-index .sidx-kanabar {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  padding: 6px 0; background: var(--bg); margin-bottom: 8px;
+}
+.subject-index .sidx-kanabar button {
+  min-width: 40px; min-height: 40px; padding: 4px 8px; border: 1px solid var(--border);
+  border-radius: 8px; background: transparent; color: var(--text); font-size: 16px; font-weight: 700;
+}
+.subject-index .sidx-sec { margin-bottom: 14px; scroll-margin-top: 4rem; }
+.subject-index .sidx-row { font-size: 18px; margin-top: 0; }
+.subject-index .sidx-items { display: flex; flex-direction: column; gap: 4px; }
+.subject-index .sidx-item {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; text-align: left;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: transparent; color: var(--text);
+}
+.subject-index .sidx-item.active { border-color: var(--text); }
+.subject-index .sidx-item-term { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.subject-index .sidx-item-yomi { font-size: 13px; color: var(--text-sub); }
+.subject-index .sidx-detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.subject-index .sidx-term { font-size: 22px; font-weight: 700; overflow-wrap: anywhere; }
+.subject-index .sidx-reading { font-size: 14px; color: var(--text-sub); }
+.subject-index .sidx-block p { margin: 4px 0; overflow-wrap: anywhere; }
