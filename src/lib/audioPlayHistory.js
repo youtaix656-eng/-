@@ -1,4 +1,5 @@
 import { mirrorToNative } from './nativeMirror.js';
+import { SEIRI_BOOK_TITLE } from './seiriBook.js';
 // 音声学習の「再生履歴」（2026-11-15・ユーザー指定）。下部のミニプレーヤーが使う。
 // 科目・ジャンル・キーワード・回の組み合わせごとに1件だけ持ち、「どこまで聞いたか」を上書きしていく
 // （同じ科目を聞くたびに行が増えないように）。新しい順、最大12件。端末内（localStorage）だけ。
@@ -13,7 +14,10 @@ export const AUDIO_PINNED_MAX = 20;
 // 誤答・△✕などの読み上げ（kind:'review'）は、絞り込みではなく「聞いていた問題の並びそのもの」
 // （ids）で持つ（2026-11-15・ユーザー指定）。並びが毎回変わる復習プールでも、閉じる前と同じ問題・
 // 同じ順番から再開できるように。heard＝その中で解答まで聞き終えた問題（未聴だけ再開するのに使う）。
-export const REVIEW_IDS_MAX = 2000;
+export const REVIEW_IDS_MAX = 4000;
+// 押し出さない束：黄色い丸「◯✕生理学問題集 第5版」（全1600問ほどを何日もかけて聞くので、
+// ほかの束を12件聞いただけで聞いた印が消えないように。lib/seiriBook.js）。
+export const PROTECTED_HISTORY_KEYS = new Set([`review|${SEIRI_BOOK_TITLE}`]);
 
 export function historyKeyOf(e) {
   if (e?.kind === 'review') return `review|${e?.title || ''}`;
@@ -103,9 +107,10 @@ export function upsertHistory(list, entry) {
   if (!e) return base;
   const rest = base.filter((x) => x.key !== e.key);
   // 自動の履歴（最大12件）と、本人が保存したもの（最大20件）は別々に数える
-  const autos = [e, ...rest].filter((x) => !x.pinned).slice(0, AUDIO_HISTORY_MAX);
+  const autos = [e, ...rest].filter((x) => !x.pinned && !PROTECTED_HISTORY_KEYS.has(x.key)).slice(0, AUDIO_HISTORY_MAX);
+  const kept = [e, ...rest].filter((x) => !x.pinned && PROTECTED_HISTORY_KEYS.has(x.key));
   const pins = [e, ...rest].filter((x) => x.pinned).slice(0, AUDIO_PINNED_MAX);
-  const keep = new Set([...autos, ...pins].map((x) => x.key));
+  const keep = new Set([...autos, ...kept, ...pins].map((x) => x.key));
   return [e, ...rest].filter((x) => keep.has(x.key));
 }
 

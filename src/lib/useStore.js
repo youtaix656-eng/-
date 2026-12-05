@@ -246,7 +246,10 @@ export function useStore() {
       // 同梱の生理学（バッチ方式・増分）。SEIRI_VERSION が上がるたびに未収録分を追加。
       if ((cfg.seiriVersion || 0) < SEIRI_VERSION) {
         const { unique } = dedupeAgainst(seiriQuestions, baseQuestions);
-        if (unique.length) baseQuestions = [...baseQuestions, ...unique];
+        // 同じ id がもう入っていれば足さない（誤字の訂正で問題文が変わった○×が、二重に入らないように）
+        const haveIds = new Set(baseQuestions.map((q) => q.id));
+        const fresh = unique.filter((q) => !haveIds.has(q.id));
+        if (fresh.length) baseQuestions = [...baseQuestions, ...fresh];
         cfg.seiriVersion = SEIRI_VERSION;
         mutated = true;
       }
@@ -382,6 +385,20 @@ export function useStore() {
       }
       // 問題文を変えずにchoices/explanation/figure等だけを直す訂正は増分方式に乗らないため、
       // 起動のたびにここで上書きする（questionPatches.js参照）。
+      // 生理学の○×（seiri-ox-、自作の問題）は同梱データが単一の正。誤字脱字を直したら、
+      // 保存済みの端末でも問題文・解説・タグを同梱の内容に合わせる（2026-12-05）。
+      {
+        const bundled = new Map(seiriQuestions.filter((q) => String(q.id).startsWith('seiri-ox-')).map((q) => [q.id, q]));
+        let fixed = false;
+        baseQuestions = baseQuestions.map((q) => {
+          const b = q && bundled.get(q.id);
+          if (!b) return q;
+          if (q.question === b.question && q.explanation === b.explanation && JSON.stringify(q.tags || []) === JSON.stringify(b.tags || [])) return q;
+          fixed = true;
+          return { ...q, question: b.question, explanation: b.explanation, tags: b.tags };
+        });
+        if (fixed) mutated = true;
+      }
       const patchedBaseQuestions = applyQuestionPatches(baseQuestions);
       if (patchedBaseQuestions !== baseQuestions) {
         baseQuestions = patchedBaseQuestions;

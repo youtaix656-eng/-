@@ -4192,3 +4192,15 @@ code.block {
   align-items: center; justify-content: center; font-size: 12px; font-weight: 700;
   background: var(--text); color: var(--bg);
 }
+
+/* 一番上の黄色い丸：◯✕生理学問題集 第5版（黄色い地に黒い文字。ユーザー指定） */
+.seiri-book-pill {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  width: 100%; margin-bottom: 12px; padding: 14px 20px;
+  border: none; border-radius: 999px;
+  background: #ffd400; color: #000; text-align: center; cursor: pointer;
+}
+.seiri-book-pill:disabled { opacity: 0.55; cursor: default; }
+.seiri-book-pill-main { font-size: 16px; font-weight: 800; color: #000; }
+.seiri-book-pill-sub { font-size: 13px; font-weight: 700; color: #000; }
+.seiri-book-pill-count { font-size: 12px; font-weight: 600; color: #000; }

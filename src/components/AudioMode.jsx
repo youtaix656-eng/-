@@ -55,6 +55,7 @@ import { buildGenreBreakdown } from '../lib/genreBreakdown.js';
 import { LEECH_THRESHOLD } from '../lib/srs.js';
 import BreakTimer from './BreakTimer.jsx';
 import ManagerReview from './ManagerReview.jsx';
+import { SEIRI_BOOK_TITLE, SEIRI_BOOK_ADDED, SEIRI_BOOK_SESSION_KIND, seiriBookQuestions, mergeBookEntry } from '../lib/seiriBook.js';
 import { recordAudioHistory, resolveJumpIndex, deleteAudioHistory, historyKeyOf, reviewReplayIds, loadAudioHistory, setCurrentAudioContext } from '../lib/audioPlayHistory.js';
 import { clearAudioProgressSync, loadAudioProgressSync, saveAudioProgressSync, idsSignature, newerProgress } from '../lib/audioProgressSync.js';
 import { resolveBufferUsage, bufferUsageLabel, planStudySession, DEFAULT_BASE_RATIO, estimatedAnswerSeconds } from '../lib/bufferSession.js';
@@ -765,7 +766,7 @@ export default function AudioMode({
       setSource('review');
       setCustomReviewIds(playIds);
       setFrozenReviewIds(playIds);
-      audioSessionKindRef.current = entry.sessionKind === 'maruReview' || entry.sessionKind === 'maruFast' ? entry.sessionKind : null;
+      audioSessionKindRef.current = ['maruReview', 'maruFast', SEIRI_BOOK_SESSION_KIND].includes(entry.sessionKind) ? entry.sessionKind : null;
       quickMinuteActiveRef.current = null;
       reviewSessionRef.current = {
         key: historyKeyOf(entry), title: entry.title, sessionKind: entry.sessionKind || '',
@@ -1494,12 +1495,12 @@ export default function AudioMode({
   const canCloze = (q) => q.type !== 'ox' && Array.isArray(q.choices) && !!q.choices[q.answer] && (q.explanation || '').includes(q.choices[q.answer]);
   const themeTitle = trackActive?.title
     || [filterSubject, filterGenre ? filterGenre.split('｜').pop() : '', filterKeyword].filter(Boolean).join('・')
-    || ({ maruReview: '○の見直し', maruFast: '○の高速回転', mockExam: '本番想定', bedtime: '就寝前まとめ' })[audioSessionKindRef.current]
+    || ({ maruReview: '○の見直し', maruFast: '○の高速回転', mockExam: '本番想定', bedtime: '就寝前まとめ', [SEIRI_BOOK_SESSION_KIND]: SEIRI_BOOK_TITLE })[audioSessionKindRef.current]
     || (quickMinuteActiveRef.current && newOnly && source === 'filter' ? `${quickMinuteActiveRef.current}分だけ・まだ解いていない問題` : '')
     || (newOnly ? 'まだ解いていない問題' : '')
     || (source === 'review' ? '誤答・△✕' : source === 'all' ? '全科目' : source === 'homework' ? 'あとで調べる' : '音声学習');
   // 読み上げる時は記号を言葉にする（「△✕」が「△ばつ」と読まれていた）
-  const themeSpoken = themeTitle.replace(/誤答・△✕/g, '間違えた問題');
+  const themeSpoken = themeTitle.replace(/誤答・△✕/g, '間違えた問題').replace(/[◯○]✕/g, 'まるばつ');
   const plan = useMemo(() => {
     let items = planBase;
     if (!items.length) return items;
@@ -2295,7 +2296,7 @@ export default function AudioMode({
   // 誤答・△✕などの束（source==='review'）の再生履歴（2026-11-15・ユーザー指定）。
   // 並びそのもの（ids）と、解答まで聞き終えた問題（heard）を1問ごとにその場で残す
   // （localStorageへ同期で書くので、閉じる直前の1問も取りこぼさない）。
-  const REVIEW_TITLE_PREFIX = { maruReview: '○の見直し', maruFast: '○の高速回転', mockExam: '本番想定', bedtime: '就寝前まとめ' };
+  const REVIEW_TITLE_PREFIX = { maruReview: '○の見直し', maruFast: '○の高速回転', mockExam: '本番想定', bedtime: '就寝前まとめ', [SEIRI_BOOK_SESSION_KIND]: SEIRI_BOOK_TITLE };
   const lastReviewWriteRef = useRef('');
   const lastCompletedSeqRef = useRef(0);
   const writeReviewHistory = (sess, extra = {}) => {
@@ -2336,6 +2337,8 @@ export default function AudioMode({
       // 今日の再生リストのトラックなら、トラックの題（箱の復習・苦手・新しい問題のテーマなど）を使う
       const title = trackActive?.title
         ? `${trackActive.title}${subjLabel && !trackActive.title.includes(subjLabel) ? ` ${subjLabel}` : ''}`
+        : kind === SEIRI_BOOK_SESSION_KIND
+        ? SEIRI_BOOK_TITLE // 黄色い丸の束は、科目名を足さず本の名前だけ（いつも同じ題＝同じ続きになる）
         : `${REVIEW_TITLE_PREFIX[kind] || '誤答・△✕'}${subjLabel ? ` ${subjLabel}` : ''}`;
       const key = historyKeyOf({ kind: 'review', title });
       // 同じ題の束が組み直されただけ（自己採点で復習対象から外れた等）なら、聞いた印を引き継ぐ
@@ -3605,6 +3608,37 @@ export default function AudioMode({
     togglePlay();
     scrollToPlayer();
   };
+  // 一番上の黄色い丸「◯✕生理学問題集 第5版」（2026-12-05・ユーザー指定）。lib/seiriBook.js が単一の正。
+  // 前回の続き（再生履歴の束）があれば、まだ聞いていない問題から。あとから足された問題は後ろへ足す。
+  const seiriBookList = useMemo(() => seiriBookQuestions(questions), [questions]);
+  const startSeiriBook = () => {
+    const ids = seiriBookList.map((q) => String(q.id));
+    if (ids.length === 0) return;
+    if (pillCourseRef.current) endPillCourse(false);
+    const key = historyKeyOf({ kind: 'review', title: SEIRI_BOOK_TITLE });
+    const prev = loadAudioHistory().find((h) => h.key === key);
+    const entry = prev
+      ? mergeBookEntry(prev, ids)
+      : { kind: 'review', title: SEIRI_BOOK_TITLE, sessionKind: SEIRI_BOOK_SESSION_KIND, ids, heard: [], total: ids.length };
+    entry.sessionKind = SEIRI_BOOK_SESSION_KIND;
+    const rest = entry.ids.length - (entry.done ? 0 : entry.heard.length);
+    onToast?.(entry.heard.length && !entry.done
+      ? `🟡 ${SEIRI_BOOK_TITLE}：前回の続きから（まだ聞いていない${rest}問）`
+      : `🟡 ${SEIRI_BOOK_TITLE}（${entry.ids.length}問）を始めます`);
+    applyReviewEntry(entry, true);
+  };
+  // 黄色い丸の下に出す数（全◯問・聞いた◯問）。再生履歴は問題が変わった時だけ読み直す
+  const seiriBookPillCount = useMemo(() => {
+    const n = seiriBookList.length;
+    if (n === 0) return 'まだ問題がありません';
+    const key = historyKeyOf({ kind: 'review', title: SEIRI_BOOK_TITLE });
+    const prev = loadAudioHistory().find((h) => h.key === key);
+    if (!prev) return `全${n}問・タップで1問目から`;
+    const m = mergeBookEntry(prev, seiriBookList.map((q) => String(q.id)));
+    if (m.done) return `全${n}問・聞き終えました（タップでもう一度）`;
+    return `全${n}問・聞いた${m.heard.length}問（タップで続きから）`;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seiriBookList, snap.display?.q?.id, snap.playing]);
   // 一番上の赤い長丸ボタン：「国家試験の科目×過去に間違えたところ」をタップするだけで開始する。
   // インプットに特化（outputModeOn・pureRecallOnを強制的にOFF＝自動で正解まで読み進める）。
   const startDailyWrongPill = (opts = {}) => {
@@ -4230,6 +4264,18 @@ export default function AudioMode({
         「問題 →（間）→ 正解と解説」を自動で読み上げます。連結の工夫で、ひとつの言葉を
         いろいろな角度から耳で覚えられます。
       </p>
+
+      {/* 黄色い丸「◯✕生理学問題集 第5版」（2026-12-05・ユーザー指定。題の文言はユーザー指定のまま） */}
+      <button
+        type="button"
+        className="seiri-book-pill"
+        disabled={seiriBookList.length === 0}
+        onClick={startSeiriBook}
+      >
+        <span className="seiri-book-pill-main">{SEIRI_BOOK_TITLE}</span>
+        <span className="seiri-book-pill-sub">{SEIRI_BOOK_ADDED}</span>
+        <span className="seiri-book-pill-count">{seiriBookPillCount}</span>
+      </button>
 
       <button
         type="button"
