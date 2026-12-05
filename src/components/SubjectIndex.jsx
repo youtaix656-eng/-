@@ -4,6 +4,7 @@ import { effectiveGlossary } from '../data/glossaryTerms.js';
 import { KEIZETSU_INDEX } from '../data/keizetsuIndex.js';
 import { KEIKETSU_CARDS } from '../data/keiketsuCards.js';
 import { SPEECH_READINGS } from '../data/speechReadings.js';
+import { INDEX_READINGS } from '../data/indexReadings.js';
 import { loadGlossaryExtra, loadGlossaryRemovedIds } from '../lib/storage.js';
 import { buildSubjectIndex, subjectIndexSections, filterSubjectIndex } from '../lib/subjectIndex.js';
 import { scrollBehavior } from '../lib/motion.js';
@@ -30,7 +31,7 @@ export default function SubjectIndex({ store, subject, onChangeSubject, onStartC
     () => buildSubjectIndex(subject, {
       questions, links,
       glossary: effectiveGlossary(extra.list, extra.removed),
-      keizetsu: KEIZETSU_INDEX, cards: KEIKETSU_CARDS, readings: SPEECH_READINGS,
+      keizetsu: KEIZETSU_INDEX, cards: KEIKETSU_CARDS, readings: { ...INDEX_READINGS, ...SPEECH_READINGS },
     }),
     [subject, questions, links, extra]
   );

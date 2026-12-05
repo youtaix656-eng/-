@@ -28,6 +28,7 @@ export const SUBJECT_INDEX_SOURCES = [
   { id: 'glossary', label: '用語集', subjects: 'category' },
   { id: 'keizetsu', label: '教科書の索引（経絡経穴概論）', subjects: ['経絡経穴概論'] },
   { id: 'cards', label: '経穴カード', subjects: ['経絡経穴概論'] },
+  { id: 'indexReadings', label: '索引の読み（data/indexReadings.js、読みだけ）', subjects: 'all' },
 ];
 
 const KANA_ONLY = /^[ぁ-ゖァ-ヺー・\s]+$/;
