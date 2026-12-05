@@ -389,14 +389,31 @@ export function useStore() {
       // 保存済みの端末でも問題文・解説・タグを同梱の内容に合わせる（2026-12-05）。
       {
         const bundled = new Map(seiriQuestions.filter((q) => String(q.id).startsWith('seiri-ox-')).map((q) => [q.id, q]));
+        // 問題文・解説・タグだけでなく、正解・選択肢・ジャンル・デッキも合わせる（○と×の取り違えを直した時も届くように）
+        const SYNC = ['question', 'choices', 'answer', 'explanation', 'genre', 'tags', 'deck'];
+        const same = (x, y) => JSON.stringify(x ?? null) === JSON.stringify(y ?? null);
         let fixed = false;
-        baseQuestions = baseQuestions.map((q) => {
-          const b = q && bundled.get(q.id);
-          if (!b) return q;
-          if (q.question === b.question && q.explanation === b.explanation && JSON.stringify(q.tags || []) === JSON.stringify(b.tags || [])) return q;
+        const next = [];
+        for (const q of baseQuestions) {
+          const isOx = q && String(q.id).startsWith('seiri-ox-');
+          const b = isOx ? bundled.get(q.id) : null;
+          // 同梱から外した○×（重複として取り下げたもの）は保存済みの端末からも外す
+          if (isOx && !b && bundled.size > 0) { fixed = true; continue; }
+          if (!b || SYNC.every((k) => same(q[k], b[k]))) { next.push(q); continue; }
           fixed = true;
-          return { ...q, question: b.question, explanation: b.explanation, tags: b.tags };
-        });
+          const out = { ...q };
+          for (const k of SYNC) out[k] = b[k];
+          next.push(out);
+        }
+        // 版の印だけ先に来て問題が欠けている端末（同期・復元の順番による）にも、同梱の○×を全部そろえる
+        const haveId = new Set(next.map((q) => q && q.id));
+        const haveText = new Set(next.map((q) => q && q.question));
+        for (const [id, b] of bundled) {
+          if (haveId.has(id) || haveText.has(b.question)) continue;
+          next.push(b);
+          fixed = true;
+        }
+        baseQuestions = next;
         if (fixed) mutated = true;
       }
       const patchedBaseQuestions = applyQuestionPatches(baseQuestions);
