@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import * as engine from '../lib/audioEngine.js';
 import { useAudioEngine } from '../lib/audioEngine.js';
 import {
-  loadAudioHistory, subscribeAudioHistory, deleteAudioHistory, clearAudioHistory,
+  loadAudioHistory, subscribeAudioHistory, deleteAudioHistory, clearAutoHistory,
   historyTitle, positionText, historyTimeText, saveCurrentAsPinned, currentReviewTitle,
 } from '../lib/audioPlayHistory.js';
 
@@ -19,8 +19,8 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
   const [savedNote, setSavedNote] = useState('');
   const saveHere = () => {
     const e = saveCurrentAsPinned();
-    setSavedNote(e ? `💾 保存しました（${positionText(e)}）` : 'この読み上げ方は保存できません（連結学習モード・キーワード単位の読み上げ）');
-    setTimeout(() => setSavedNote(''), 2600);
+    setSavedNote(e ? `💾 保存しました：${historyTitle(e)}（${positionText(e)}）。🕘の「保存した所」から開けます` : 'この読み上げ方は保存できません（連結学習モード・キーワード単位の読み上げ）');
+    setTimeout(() => setSavedNote(''), 4000);
   };
   useEffect(() => subscribeAudioHistory(setHistory), []);
   const live = snap.hasPlan && snap.started;
@@ -37,7 +37,7 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
   const label = live ? (currentReviewTitle() || labelOf(d)) : historyTitle(last);
   const sub = live ? subOf(d)
     : last.done ? '▶ で最初から再生'
-      : last.kind === 'review' ? `▶ でまだ聞いていない${last.total - (last.heard || []).length}問を再生`
+      : last.kind === 'review' ? `▶ で続き（${last.index + 1}問目）から再生`
       : ((last.text || '').length > 30 ? last.text.slice(0, 30) + '…' : (last.text || ''));
   // 問題番号（音声学習の画面・声の「◯問目」と同じ数字。テーマの案内などは番号を持たないので位置で出す）
   const qTotal = live ? engine.getPlanDisplays().reduce((m, d) => Math.max(m, (d && d.qNo) || 0), 0) : 0;
@@ -46,6 +46,22 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
     : positionText(last);
 
   const jump = (entry, autoPlay) => { setOpen(false); onJump?.(entry, autoPlay); };
+  const pins = history.filter((h) => h.pinned);
+  const autos = history.filter((h) => !h.pinned);
+  const removeOne = (h) => {
+    if (!window.confirm(`「${historyTitle(h)}」の履歴を消しますか？`)) return;
+    deleteAudioHistory(h.key);
+  };
+  const renderItem = (h) => (
+    <li key={h.key}>
+      <button type="button" className="mini-history-item" onClick={() => jump(h, true)}>
+        <span className="mini-history-title">{h.pinned && <span className="mini-pin" aria-label="保存したもの">💾</span>}{historyTitle(h)}<b>{positionText(h)}</b></span>
+        <span className="mini-history-sub">{h.done ? '最後まで聞きました。押すと最初から再生します。' : h.kind === 'review' ? `▶ 続きの${h.index + 1}問目から再生${h.text ? `・${h.text}` : ''}` : (h.text || '（問題文なし）')}</span>
+        <span className="mini-history-at">{historyTimeText(h.at)}</span>
+      </button>
+      <button type="button" className="mini-history-del" onClick={() => removeOne(h)} aria-label={`${historyTitle(h)}の履歴を消す`}>🗑</button>
+    </li>
+  );
 
   return (
     <div className={`mini-player${lifted ? ' lifted' : ''}`} role="region" aria-label="音声ミニプレーヤー">
@@ -55,22 +71,21 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
             <span>🕘 再生履歴（押すとその問題から再生）</span>
             <button type="button" onClick={() => setOpen(false)} aria-label="履歴を閉じる">✕</button>
           </div>
+          {live && (
+            <button type="button" className="mini-history-save" onClick={saveHere}>💾 いま聞いている所を保存する</button>
+          )}
           {history.length === 0 && <p className="mini-history-empty">まだ履歴はありません。科目などを選んで再生すると、ここに残ります。</p>}
-          <ul>
-            {history.map((h) => (
-              <li key={h.key}>
-                <button type="button" className="mini-history-item" onClick={() => jump(h, true)}>
-                  <span className="mini-history-title">{h.pinned && <span className="mini-pin" aria-label="保存したもの">💾</span>}{historyTitle(h)}<b>{positionText(h)}</b></span>
-                  <span className="mini-history-sub">{h.done ? '最後まで聞きました。押すと最初から再生します。' : h.kind === 'review' ? `まだ聞いていない${h.total - (h.heard || []).length}問を流します${h.text ? `・${h.text}` : ''}` : (h.text || '（問題文なし）')}</span>
-                  <span className="mini-history-at">{historyTimeText(h.at)}</span>
-                </button>
-                <button type="button" className="mini-history-del" onClick={() => deleteAudioHistory(h.key)} aria-label={`${historyTitle(h)}の履歴を消す`}>🗑</button>
-              </li>
-            ))}
-          </ul>
+          {pins.length > 0 && <p className="mini-history-sec">💾 保存した所（消すまで残ります）</p>}
+          <ul>{pins.map(renderItem)}</ul>
+          {autos.length > 0 && <p className="mini-history-sec">🕘 最近聞いたもの（自動）</p>}
+          <ul>{autos.map(renderItem)}</ul>
           <div className="mini-history-foot">
-            <span>間違えた問題（△✕）は、聞いていた並びのまま残り、押すとまだ聞いていない問題だけ流します。連結学習モード・キーワード単位の読み上げは履歴に残りません。💾は下部バーの「💾」で本人が保存したもので、消すまで残ります。</span>
-            {history.length > 0 && <button type="button" onClick={() => clearAudioHistory()}>履歴をすべて消す</button>}
+            <span>押すと、その続きから再生します。間違えた問題（△✕）や問題集は、聞いていた並びのまま、聞いた所の続きから流します。連結学習モード・キーワード単位の読み上げは履歴に残りません。💾は再生中に「💾」で保存した所で、消すまで残ります。</span>
+            {autos.length > 0 && (
+              <button type="button" onClick={() => {
+                if (window.confirm('自動で残った履歴（🕘 最近聞いたもの）をすべて消しますか？\n💾で保存した所は消えません。')) clearAutoHistory();
+              }}>自動の履歴をすべて消す</button>
+            )}
           </div>
         </div>
       )}

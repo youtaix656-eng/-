@@ -56,7 +56,7 @@ import { LEECH_THRESHOLD } from '../lib/srs.js';
 import BreakTimer from './BreakTimer.jsx';
 import ManagerReview from './ManagerReview.jsx';
 import { SEIRI_BOOK_TITLE, SEIRI_BOOK_ADDED, SEIRI_BOOK_SESSION_KIND, seiriBookQuestions, mergeBookEntry } from '../lib/seiriBook.js';
-import { recordAudioHistory, resolveJumpIndex, deleteAudioHistory, historyKeyOf, reviewReplayIds, loadAudioHistory, setCurrentAudioContext } from '../lib/audioPlayHistory.js';
+import { recordAudioHistory, resolveJumpIndex, historyKeyOf, reviewResumePlan, loadAudioHistory, setCurrentAudioContext } from '../lib/audioPlayHistory.js';
 import { clearAudioProgressSync, loadAudioProgressSync, saveAudioProgressSync, idsSignature, newerProgress } from '../lib/audioProgressSync.js';
 import { resolveBufferUsage, bufferUsageLabel, planStudySession, DEFAULT_BASE_RATIO, estimatedAnswerSeconds } from '../lib/bufferSession.js';
 import BufferPlanCard from './BufferPlanCard.jsx';
@@ -754,7 +754,8 @@ export default function AudioMode({
   // 再生履歴・前回の続きからダイアログ・閉じて開き直した時の自動復元の3か所から使う（単一の正）。
   function applyReviewEntry(entry, autoPlayIt) {
       // 誤答・△✕の再生履歴から来た時：聞いていた問題の並びそのものを、まだ聞いていない問題だけ流す。
-      const playIds = reviewReplayIds(entry);
+      // 並びは元のまま全部、続きの位置から始める（以前は未聴だけに組み直していて、番号も総数も変わった）
+      const { ids: playIds, start: startAt } = reviewResumePlan(entry);
       const restart = !!entry.done;
       rebuildStop();
       // 前の束の自己採点の数を持ち越さない（終わった時の正答率・「聞くだけ」の数がずれる）
@@ -774,7 +775,7 @@ export default function AudioMode({
       };
       pendingJumpRef.current = {
         review: true, playIds, key: entry.key || historyKeyOf(entry), autoPlay: !!autoPlayIt,
-        done: !!entry.done, heardCount: (entry.heard || []).length, at: Date.now(),
+        done: !!entry.done, heardCount: (entry.heard || []).length, startAt, at: Date.now(),
       };
       cameFromResumeRef.current = true;
       setJumpNonce((n) => n + 1);
@@ -2197,6 +2198,15 @@ export default function AudioMode({
     return () => clearTimeout(t);
   }, [builtPlan, planSig, audioReady]);
 
+  // 履歴から開いた時の再生（止まっている時だけ押す。少し待つのは、位置を移した直後の読み込みを待つため）
+  const playWhenReadyRef = useRef(0);
+  const playWhenReady = () => {
+    const token = ++playWhenReadyRef.current;
+    setTimeout(() => {
+      if (token !== playWhenReadyRef.current || engine.getSnapshot().playing) return;
+      togglePlayRef.current?.();
+    }, 250);
+  };
   // 履歴の位置へ飛ぶ：絞り込みが履歴と同じになり、計画が読み込まれてから一度だけ（上の効果の後に走る）
   useEffect(() => {
     const j = pendingJumpRef.current;
@@ -2213,15 +2223,21 @@ export default function AudioMode({
         reviewSessionRef.current = null;
         setFrozenReviewIds(null);
         setCustomReviewIds(null);
-        deleteAudioHistory(j.key);
-        onToast?.('⚠️ この履歴の問題が、今は見つかりませんでした（履歴から外しました）。');
+        // 履歴は消さない（問題データの読み込みが遅れた時などに、勝手に消えてしまわないように）
+        onToast?.('⚠️ この履歴の問題が、今は見つかりませんでした（履歴はそのまま残しています）。');
         return;
       }
       if (reviewSessionRef.current) reviewSessionRef.current.sig = planSig;
-      engine.seekTo(0);
-      if (j.done) onToast?.(`前回は最後まで聞き終えていたので、最初から（全${builtPlan.length}問）流します`);
-      else if (j.heardCount > 0) onToast?.(`聞き終えた${j.heardCount}問を除いて、まだ聞いていない${builtPlan.length}問を流します`);
-      if (j.autoPlay) setTimeout(() => { if (!engine.getSnapshot().playing) togglePlayRef.current?.(); }, 250);
+      // 束の中の位置（テーマの案内などを挟む時はずれるので、問題のidで探す）
+      const wantId = j.playIds[j.startAt || 0];
+      const at = builtPlan.findIndex((it) => it.display?.q?.id != null && String(it.display.q.id) === String(wantId));
+      const pos = at >= 0 ? at : 0;
+      engine.seekTo(pos);
+      const qn = builtPlan[pos]?.display?.qNo || (pos + 1);
+      const qt = builtPlan.reduce((m, b) => Math.max(m, b.display?.qNo || 0), 0) || builtPlan.length;
+      if (j.done) onToast?.(`前回は最後まで聞き終えていたので、最初から（全${qt}問）流します`);
+      else if (j.heardCount > 0) onToast?.(`▶ 続きの${qn}問目から再生します（全${qt}問・聞いた${j.heardCount}問）`);
+      if (j.autoPlay) playWhenReady();
       return;
     }
     const matched = mode === 0 && source === j.source && filterSubject === j.subject && filterGenre === j.genre
@@ -2238,8 +2254,7 @@ export default function AudioMode({
       // 0問のまま絞り込みを残さない（画面の選択欄と中身が食い違う）。飛べない履歴も消す。
       setSource('all');
       setFilterSubject(''); setFilterGenre(''); setFilterKeyword(''); setFilterRound('');
-      deleteAudioHistory(j.entryKey || historyKeyOf(j));
-      onToast?.('⚠️ この履歴の条件に合う問題が、今は見つかりませんでした（履歴から外しました）。');
+      onToast?.('⚠️ この履歴の条件に合う問題が、今は見つかりませんでした（履歴はそのまま残しています）。');
       return;
     }
     pendingJumpRef.current = null;
@@ -2250,7 +2265,7 @@ export default function AudioMode({
     }
     if (j.autoPlay) {
       // seekToは再生中ならそのまま続きを読む。止まっていた時だけ、ここで再生を始める
-      setTimeout(() => { if (!engine.getSnapshot().playing) togglePlayRef.current?.(); }, 250);
+      playWhenReady();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jumpNonce, audioReady, builtPlan, planSig, mode, source, filterSubject, filterGenre, filterKeyword, filterRound, customReviewIds, frozenReviewIds]);
@@ -3621,10 +3636,8 @@ export default function AudioMode({
       ? mergeBookEntry(prev, ids)
       : { kind: 'review', title: SEIRI_BOOK_TITLE, sessionKind: SEIRI_BOOK_SESSION_KIND, ids, heard: [], total: ids.length };
     entry.sessionKind = SEIRI_BOOK_SESSION_KIND;
-    const rest = entry.ids.length - (entry.done ? 0 : entry.heard.length);
-    onToast?.(entry.heard.length && !entry.done
-      ? `🟡 ${SEIRI_BOOK_TITLE}：前回の続きから（まだ聞いていない${rest}問）`
-      : `🟡 ${SEIRI_BOOK_TITLE}（${entry.ids.length}問）を始めます`);
+    // 続きの時は、飛んだ先で「▶ 続きの◯問目から再生します」を出す（ここで二重に出さない）
+    if (!(entry.heard.length && !entry.done)) onToast?.(`🟡 ${SEIRI_BOOK_TITLE}（${entry.ids.length}問）を始めます`);
     applyReviewEntry(entry, true);
   };
   // 黄色い丸の下に出す数（全◯問・聞いた◯問）。再生履歴は問題が変わった時だけ読み直す

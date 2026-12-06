@@ -2,12 +2,13 @@ import { mirrorToNative } from './nativeMirror.js';
 import { SEIRI_BOOK_TITLE } from './seiriBook.js';
 // 音声学習の「再生履歴」（2026-11-15・ユーザー指定）。下部のミニプレーヤーが使う。
 // 科目・ジャンル・キーワード・回の組み合わせごとに1件だけ持ち、「どこまで聞いたか」を上書きしていく
-// （同じ科目を聞くたびに行が増えないように）。新しい順、最大12件。端末内（localStorage）だけ。
+// （同じ科目を聞くたびに行が増えないように）。新しい順、最大30件。端末内（localStorage）だけ。
 // ※ 残すのは「科目などを選んで読む」「すべて読む」の通常の読み上げだけ。連結学習モード(1〜10)・
 //   間違えた問題・キーワード単位の読み上げは、同じ並びを再現できないので履歴に残さない
 //   （押しても飛べない履歴を作らない）。
 export const AUDIO_HISTORY_KEY = 'shinkyu:audioPlayHistory';
-export const AUDIO_HISTORY_MAX = 12;
+// 2026-12-06：12件だと、日付入りのトラック名などで数日のうちに古い履歴が押し出されて「消えた」ように見えたので30件に。
+export const AUDIO_HISTORY_MAX = 30;
 // 下部バーの「💾 ここを保存」で本人が意図的に残したもの。自動の履歴に押し出されず、消すまで残る。
 export const AUDIO_PINNED_MAX = 20;
 
@@ -71,9 +72,8 @@ export function normalizeEntry(e) {
     entry.heard = heard;
     entry.total = uniq.length;
     entry.done = heard.length >= uniq.length;
-    // 表示の位置＝いま聞いている（次に聞く）問題の番号。並びの中のqidの場所を優先する。
-    const at = entry.qid ? uniq.indexOf(entry.qid) : -1;
-    entry.index = entry.done ? 0 : Math.min(uniq.length - 1, at >= 0 ? at : heard.length);
+    // 表示の位置＝押した時に再生が始まる位置（続きの問題）。表示と実際の再生位置を食い違わせない。
+    entry.index = entry.done ? 0 : reviewResumePlan({ ids: uniq, heard }).start;
   }
   entry.key = historyKeyOf(entry);
   if (e.pinned) {
@@ -94,6 +94,23 @@ export function reviewReplayIds(entry) {
   const heard = new Set(Array.isArray(entry?.heard) ? entry.heard : []);
   const rest = ids.filter((id) => !heard.has(id));
   return rest.length === 0 ? [...ids] : rest;
+}
+
+// 誤答・△✕などの束を開き直す時の並びと、始める位置（純関数・2026-12-06）。
+// 以前は「まだ聞いていない問題だけ」に組み直していたため、履歴が「200 / 1598」なのに
+// 開くと「1問目 / 全1493問」と番号も総数も変わり、続きから再生されていないように見えた。
+// 並びは元のまま全部にして、続きの位置（最後に聞いた問題の次の、まだ聞いていない問題）から始める。
+// 聞き終えていれば最初から。
+export function reviewResumePlan(entry) {
+  const ids = Array.isArray(entry?.ids) ? entry.ids.map(String) : [];
+  if (ids.length === 0) return { ids: [], start: 0 };
+  const heard = new Set(Array.isArray(entry?.heard) ? entry.heard.map(String) : []);
+  if (entry?.done || ids.every((id) => heard.has(id))) return { ids, start: 0 };
+  let last = -1;
+  ids.forEach((id, i) => { if (heard.has(id)) last = i; });
+  let start = ids.findIndex((id, i) => i > last && !heard.has(id));
+  if (start < 0) start = ids.findIndex((id) => !heard.has(id));
+  return { ids, start: Math.max(0, start) };
 }
 
 export function heardCount(e) {
@@ -184,6 +201,12 @@ export function deleteAudioHistory(key) {
   return next;
 }
 export function clearAudioHistory() { saveAudioHistory([]); return []; }
+// 自動で残った履歴だけを消す（💾で保存した所は残す）
+export function clearAutoHistory() {
+  const next = loadAudioHistory().filter((x) => x.pinned);
+  saveAudioHistory(next);
+  return next;
+}
 // いま聞いているところを「保存」するための口。音声学習の画面（AudioMode）が、
 // 今の状態を履歴1件の形にして返す関数を登録する（下部バーは画面の絞り込みを知らないため）。
 let currentContextProvider = null;

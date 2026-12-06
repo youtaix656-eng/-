@@ -51,10 +51,10 @@ test('誤答・△✕の履歴：並び（ids）と聞いた印（heard）を持
   assert.deepEqual(e.ids, ['a', 'b', 'c', 'd']);
   assert.deepEqual(e.heard, ['a', 'c']);
   assert.equal(e.total, 4);
-  assert.equal(e.index, 1); // qid=bの場所
+  assert.equal(e.index, 3); // 表示は再生を始める位置＝最後に聞いたc（3番目）の次のd
   assert.equal(e.key, 'review|誤答・△✕ 解剖学');
   assert.equal(historyTitle(e), '誤答・△✕ 解剖学');
-  assert.equal(positionText(e), '2 / 4（聞いた2問）');
+  assert.equal(positionText(e), '4 / 4（聞いた2問）');
   assert.deepEqual(reviewReplayIds(e), ['b', 'd']);
   const done = normalizeEntry({ ...e, heard: ['a', 'b', 'c', 'd'] });
   assert.equal(done.done, true);
@@ -85,7 +85,7 @@ import { pickTopResumeCandidate } from '../src/lib/resumeHub.js';
 test('保存したもの（pinned）は自動の履歴に押し出されない', () => {
   let list = [];
   list = upsertHistory(list, { subject: '解剖学', index: 3, total: 10, pinned: true, pinId: 'p1', at: 1 });
-  for (let i = 0; i < 20; i++) list = upsertHistory(list, { subject: `科目${i}`, index: 0, total: 5, at: 10 + i });
+  for (let i = 0; i < AUDIO_HISTORY_MAX + 5; i++) list = upsertHistory(list, { subject: `科目${i}`, index: 0, total: 5, at: 10 + i });
   assert.ok(list.some((x) => x.key === 'pin|p1'));
   assert.equal(list.filter((x) => !x.pinned).length, AUDIO_HISTORY_MAX);
   // 同じ科目の自動の履歴が来ても、保存したものは上書きされない
@@ -144,4 +144,13 @@ test('再生履歴は問題番号（◯問目 / 全◯問）で出す', async ()
   assert.equal(h.positionText(e), '5問目 / 全20問');
   assert.equal(h.positionText(h.normalizeEntry({ index: 0, total: 21, qTotal: 20, done: true })), '全20問・聞き終えた');
   assert.equal(h.positionText(h.normalizeEntry({ index: 5, total: 21 })), '6 / 21');
+});
+
+test('reviewResumePlan：並びはそのままで、聞いた所の続きから始める', async () => {
+  const { reviewResumePlan } = await import('../src/lib/audioPlayHistory.js');
+  assert.deepEqual(reviewResumePlan({ ids: ['a', 'b', 'c', 'd'], heard: ['a', 'b'] }), { ids: ['a', 'b', 'c', 'd'], start: 2 });
+  assert.equal(reviewResumePlan({ ids: ['a', 'b', 'c'], heard: ['a', 'b', 'c'] }).start, 0);
+  assert.equal(reviewResumePlan({ ids: ['a', 'b', 'c'], heard: [] }).start, 0);
+  // 途中を飛ばしていた時は、最後に聞いた所の次から
+  assert.equal(reviewResumePlan({ ids: ['a', 'b', 'c', 'd'], heard: ['a', 'c'] }).start, 3);
 });
