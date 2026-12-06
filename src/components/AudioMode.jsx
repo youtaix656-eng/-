@@ -2289,12 +2289,17 @@ export default function AudioMode({
     // 止めたまま移動すると下部バーの「続きから」が古い位置のままだった）。束を選び直しただけ（started=false）では残さない。
     if (!audioReady || !(snap.playing || snap.started) || pendingJumpRef.current) return;
     if (mode !== 0 || (source !== 'filter' && source !== 'all') || builtPlan.length === 0) return;
-    const d = snap.display;
+    // エンジンがまだ前の束を持っている間（科目などを選び直した直後の描画）は書かない。以前はここで、
+    // 聞いてもいない新しい科目の履歴が、前の科目の問題文・位置のまま作られていた（2026-12-06に再現）。
+    // エンジンは同じ描画の中で新しい束を読み込んで止まっている（started=false）ので、今の値で見る。
+    const live = engine.getSnapshot();
+    if (!(live.playing || live.started) || planSigBase(live.planSig) !== planSigBase(planSig)) return;
+    const d = live.display;
     const q = d?.q;
     recordAudioHistory({
       subject: source === 'filter' ? filterSubject : '', genre: source === 'filter' ? filterGenre : '',
       keyword: source === 'filter' ? filterKeyword : '', round: source === 'filter' ? filterRound : '',
-      index: snap.index || 0, total: builtPlan.length,
+      index: live.index || 0, total: builtPlan.length,
       qNo: d?.qNo || 0, qTotal: builtPlan.reduce((m, b) => Math.max(m, b.display?.qNo || 0), 0),
       label: (q && q.subject) || '',
       text: (q && q.question) || d?.keyword || '',
@@ -2344,7 +2349,11 @@ export default function AudioMode({
     if (!audioReady || pendingJumpRef.current) return;
     if (mode !== 0 || source !== 'review' || builtPlan.length === 0) return;
     if (!snap.playing && !snap.started) return;
-    const ids = builtPlan.map((it) => it.display?.q?.id).filter((id) => id != null).map(String);
+    // 別の束を選び直した直後（エンジンは新しい束を読み込んで止まっている）は書かない（上の通常の読み上げと同じ）
+    const liveSnap = engine.getSnapshot();
+    if (!(liveSnap.playing || liveSnap.started) || planSigBase(liveSnap.planSig) !== planSigBase(planSig)) return;
+    // 2周・再登場などで同じ問題が2回入っても、束の問題は1回ずつ数える（以前は残り◯問が多く出ていた）
+    const ids = [...new Set(builtPlan.map((it) => it.display?.q?.id).filter((id) => id != null).map(String))];
     if (ids.length === 0) return;
     let sess = reviewSessionRef.current;
     // 同じ束の一部（まだ聞いていない問題だけ流している・条件で絞った等）へ組み直しただけなら、

@@ -177,3 +177,15 @@ test('保存したものがいっぱいの時は保存しない（押し出さ�
   mod.setCurrentAudioContext(null);
   delete globalThis.localStorage;
 });
+
+test('保存の「◯回目」は、途中を消しても残っている番号と重ならない', async () => {
+  const { nextPinNumber } = await import('../src/lib/audioPlayHistory.js');
+  const list = [
+    { pinned: true, pinName: '2026-12-06_解剖学_1回目' },
+    { pinned: true, pinName: '2026-12-06_解剖学_3回目' },
+    { pinned: true, pinName: '2026-12-06_生理学_5回目' },
+    { pinned: false, pinName: '2026-12-06_解剖学_9回目' },
+  ];
+  assert.equal(nextPinNumber(list, '解剖学'), 4);
+  assert.equal(nextPinNumber(list, '病理学概論'), 1);
+});

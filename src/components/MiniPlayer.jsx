@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as engine from '../lib/audioEngine.js';
 import { useAudioEngine } from '../lib/audioEngine.js';
 import {
   loadAudioHistory, subscribeAudioHistory, deleteAudioHistory, clearAutoHistory,
   historyTitle, positionText, historyTimeText, saveCurrentAsPinned, currentReviewTitle, AUDIO_PINNED_MAX,
+  pinHistoryEntry, currentHistoryKey, heardCount, PROTECTED_HISTORY_KEYS,
 } from '../lib/audioPlayHistory.js';
 
 // どの画面からでも表示される音声ミニプレーヤー。
@@ -17,15 +18,27 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
   const [open, setOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [savedNote, setSavedNote] = useState('');
-  const saveHere = () => {
-    const e = saveCurrentAsPinned();
-    setSavedNote(e?.error === 'full'
-      ? `保存した所が${AUDIO_PINNED_MAX}件でいっぱいです。🕘の「保存した所」から要らないものを消してから保存してください`
-      : e ? `💾 保存しました：${historyTitle(e)}（${positionText(e)}）。🕘の「保存した所」から開けます`
-        : 'この読み上げ方は保存できません（連結学習モード・キーワード単位の読み上げ）');
-    setTimeout(() => setSavedNote(''), 5000);
+  // 知らせの消える時刻は1つだけ（続けて2回押すと、1回目の消す予約が2回目の知らせを早く消していた）
+  const noteTimerRef = useRef(null);
+  const showNote = (text) => {
+    setSavedNote(text);
+    clearTimeout(noteTimerRef.current);
+    noteTimerRef.current = setTimeout(() => setSavedNote(''), 5000);
   };
+  useEffect(() => () => clearTimeout(noteTimerRef.current), []);
+  const noteForPin = (e) => (e?.error === 'full'
+    ? `保存した所が${AUDIO_PINNED_MAX}件でいっぱいです。🕘の「保存した所」から要らないものを消してから保存してください`
+    : e ? `💾 保存しました：${historyTitle(e)}（${positionText(e)}）。🕘の「保存した所」から開けます`
+      : 'この読み上げ方は保存できません（連結学習モード・キーワード単位の読み上げ）');
+  const saveHere = () => showNote(noteForPin(saveCurrentAsPinned()));
   useEffect(() => subscribeAudioHistory(setHistory), []);
+  // 履歴の一覧は Esc でも閉じる
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (ev) => { if (ev.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
   const live = snap.hasPlan && snap.started;
   // 再生を始めたら、「閉じた」印は外す（次に止めた時にまた続きが出るように）
   useEffect(() => { if (live) setDismissed(false); }, [live]);
@@ -52,7 +65,11 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
   const pins = history.filter((h) => h.pinned);
   const autos = history.filter((h) => !h.pinned);
   const removeOne = (h) => {
-    if (!window.confirm(`「${historyTitle(h)}」の履歴を消しますか？`)) return;
+    const heard = heardCount(h);
+    const lines = [`「${historyTitle(h)}」の履歴を消しますか？`];
+    if (heard > 0 && !h.pinned) lines.push(`聞いた${heard}問の印も消え、次は最初から流れます。`);
+    if (!h.pinned && live && currentHistoryKey() === h.key) lines.push('いま聞いている束なので、続けて聞くとまた記録されます。');
+    if (!window.confirm(lines.join('\n'))) return;
     deleteAudioHistory(h.key);
   };
   const renderItem = (h) => (
@@ -62,6 +79,9 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
         <span className="mini-history-sub">{h.done ? '最後まで聞きました。押すと最初から再生します。' : h.kind === 'review' ? `▶ 続きの${h.index + 1}問目から再生${h.text ? `・${h.text}` : ''}` : (h.text || '（問題文なし）')}</span>
         <span className="mini-history-at">{historyTimeText(h.at)}</span>
       </button>
+      {!h.pinned && (
+        <button type="button" className="mini-history-del" onClick={() => showNote(noteForPin(pinHistoryEntry(h.key)))} aria-label={`${historyTitle(h)}を💾で保存`}>💾</button>
+      )}
       <button type="button" className="mini-history-del" onClick={() => removeOne(h)} aria-label={`${historyTitle(h)}の履歴を消す`}>🗑</button>
     </li>
   );
@@ -83,10 +103,10 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
           {autos.length > 0 && <p className="mini-history-sec">🕘 最近聞いたもの（自動）</p>}
           <ul>{autos.map(renderItem)}</ul>
           <div className="mini-history-foot">
-            <span>押すと、その続きから再生します。間違えた問題（△✕）や問題集は、聞いていた並びのまま、聞いた所の続きから流します。連結学習モード・キーワード単位の読み上げは履歴に残りません。💾は再生中に「💾」で保存した所で、消すまで残ります。</span>
+            <span>押すと、その続きから再生します。間違えた問題（△✕）や問題集は、聞いていた並びのまま、聞いた所の続きから流します。連結学習モード・キーワード単位の読み上げは履歴に残りません。💾は「💾」で保存した所で、消すまで残ります（🕘の行の💾で、再生していない時も保存できます）。</span>
             {autos.length > 0 && (
               <button type="button" onClick={() => {
-                if (window.confirm('自動で残った履歴（🕘 最近聞いたもの）をすべて消しますか？\n💾で保存した所は消えません。')) clearAutoHistory();
+                if (window.confirm(`自動で残った履歴（🕘 最近聞いたもの）をすべて消しますか？\n💾で保存した所${autos.some((h) => PROTECTED_HISTORY_KEYS.has(h.key)) ? 'と、問題集（黄色い丸）の聞いた印' : ''}は消えません。`)) clearAutoHistory();
               }}>自動の履歴をすべて消す</button>
             )}
           </div>

@@ -188,16 +188,27 @@ export function historyTimeText(at) {
 
 // ---- 端末への読み書き（失敗しても落とさない） ----
 const listeners = new Set();
+// 読み直しの結果を、保存されている文字が同じあいだは使い回す（2026-12-06）。問題集の束は1件で数万字あり、
+// 1問ごと・黄色い丸の数の表示のたびに全部を読み直していた。呼んだ側が書き換えても困らないよう写しを返す。
+let cacheRaw = null;
+let cacheList = [];
 export function loadAudioHistory() {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(AUDIO_HISTORY_KEY) : null;
-    const arr = raw ? JSON.parse(raw) : [];
-    return (Array.isArray(arr) ? arr : []).map(normalizeEntry).filter(Boolean);
+    if (raw !== cacheRaw) {
+      const arr = raw ? JSON.parse(raw) : [];
+      cacheList = (Array.isArray(arr) ? arr : []).map(normalizeEntry).filter(Boolean);
+      cacheRaw = raw;
+    }
+    return cacheList.map((e) => ({ ...e }));
   } catch { return []; }
 }
 function saveAudioHistory(list) {
   const raw = JSON.stringify(list);
-  try { localStorage.setItem(AUDIO_HISTORY_KEY, raw); } catch { /* 保存できなくても再生は続ける */ }
+  try {
+    localStorage.setItem(AUDIO_HISTORY_KEY, raw);
+    cacheRaw = raw; cacheList = list.map((e) => ({ ...e }));
+  } catch { /* 保存できなくても再生は続ける */ }
   mirrorToNative(AUDIO_HISTORY_KEY, raw); // アプリ版：急に閉じても残るよう端末にも書く
   listeners.forEach((fn) => { try { fn(list); } catch { /* noop */ } });
 }
@@ -213,8 +224,10 @@ export function deleteAudioHistory(key) {
 }
 export function clearAudioHistory() { saveAudioHistory([]); return []; }
 // 自動で残った履歴だけを消す（💾で保存した所は残す）
+// 黄色い丸の問題集（PROTECTED_HISTORY_KEYS）の聞いた印も残す——何日もかけて聞く本の記録が、
+// 「自動の履歴をすべて消す」で一緒に消えていた（消したい時はその行の🗑から）。
 export function clearAutoHistory() {
-  const next = loadAudioHistory().filter((x) => x.pinned);
+  const next = loadAudioHistory().filter((x) => x.pinned || PROTECTED_HISTORY_KEYS.has(x.key));
   saveAudioHistory(next);
   return next;
 }
@@ -229,6 +242,12 @@ export function currentReviewTitle() {
   try { ctx = currentContextProvider ? currentContextProvider() : null; } catch { ctx = null; }
   return ctx && ctx.kind === 'review' ? historyTitle(ctx) : '';
 }
+// いま聞いている束の履歴の鍵（再生していなければ ''）。消す時の確認文に使う。
+export function currentHistoryKey() {
+  let ctx = null;
+  try { ctx = currentContextProvider ? currentContextProvider() : null; } catch { ctx = null; }
+  return ctx ? historyKeyOf(ctx) : '';
+}
 // 戻り値：保存した1件（保存できない読み上げ方なら null、保存したものがいっぱいなら { error:'full' }）
 export function saveCurrentAsPinned(now = Date.now()) {
   let ctx = null;
@@ -240,8 +259,42 @@ export function saveCurrentAsPinned(now = Date.now()) {
   const theme = historyTitle(normalizeEntry({ ...ctx, pinName: '' }) || ctx).replace(/\s+/g, '・').replace(/_/g, '・');
   const d = new Date(now);
   const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const n = list.filter((x) => x && x.pinned && typeof x.pinName === 'string' && x.pinName.split('_')[1] === theme).length + 1;
-  const entry = normalizeEntry({ ...ctx, pinned: true, pinId: String(now), at: now, pinName: `${ymd}_${theme}_${n}回目` });
+  const entry = normalizeEntry({ ...ctx, pinned: true, pinId: uniquePinId(list, now), at: now, pinName: `${ymd}_${theme}_${nextPinNumber(list, theme)}回目` });
+  if (!entry) return null;
+  saveAudioHistory(upsertHistory(list, entry));
+  return entry;
+}
+// 「◯回目」は、同じテーマで残っている保存の一番大きい番号＋1。以前は件数＋1で、途中の1件を消すと
+// 次の保存が残っている保存と同じ名前（例：2回目が2つ）になっていた。
+export function nextPinNumber(list, theme) {
+  let max = 0;
+  (Array.isArray(list) ? list : []).forEach((x) => {
+    if (!x || !x.pinned || typeof x.pinName !== 'string') return;
+    const parts = x.pinName.split('_');
+    if (parts[1] !== theme) return;
+    const m = /^(\d+)回目$/.exec(parts[parts.length - 1] || '');
+    if (m) max = Math.max(max, Number(m[1]));
+  });
+  return max + 1;
+}
+// 同じミリ秒に2回押しても別の行になるように（同じ id だと前の保存を上書きしていた）
+function uniquePinId(list, now) {
+  const used = new Set((list || []).filter((x) => x && x.pinned).map((x) => x.pinId));
+  let t = Number(now) || Date.now();
+  while (used.has(String(t))) t += 1;
+  return String(t);
+}
+// 🕘の「最近聞いたもの」の1行を、そのまま💾として残す（再生していない時でも保存できるように）
+export function pinHistoryEntry(key, now = Date.now()) {
+  const list = loadAudioHistory();
+  const src = list.find((x) => x.key === key && !x.pinned);
+  if (!src) return null;
+  if (list.filter((x) => x.pinned).length >= AUDIO_PINNED_MAX) return { error: 'full' };
+  const theme = historyTitle({ ...src, pinName: '' }).replace(/\s+/g, '・').replace(/_/g, '・');
+  const d = new Date(now);
+  const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const { key: _k, pinned: _p, pinName: _n, pinId: _i, ...rest } = src;
+  const entry = normalizeEntry({ ...rest, pinned: true, pinId: uniquePinId(list, now), at: now, pinName: `${ymd}_${theme}_${nextPinNumber(list, theme)}回目` });
   if (!entry) return null;
   saveAudioHistory(upsertHistory(list, entry));
   return entry;
