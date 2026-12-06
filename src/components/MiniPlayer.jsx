@@ -3,7 +3,7 @@ import * as engine from '../lib/audioEngine.js';
 import { useAudioEngine } from '../lib/audioEngine.js';
 import {
   loadAudioHistory, subscribeAudioHistory, deleteAudioHistory, clearAutoHistory,
-  historyTitle, positionText, historyTimeText, saveCurrentAsPinned, currentReviewTitle,
+  historyTitle, positionText, historyTimeText, saveCurrentAsPinned, currentReviewTitle, AUDIO_PINNED_MAX,
 } from '../lib/audioPlayHistory.js';
 
 // どの画面からでも表示される音声ミニプレーヤー。
@@ -19,8 +19,11 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
   const [savedNote, setSavedNote] = useState('');
   const saveHere = () => {
     const e = saveCurrentAsPinned();
-    setSavedNote(e ? `💾 保存しました：${historyTitle(e)}（${positionText(e)}）。🕘の「保存した所」から開けます` : 'この読み上げ方は保存できません（連結学習モード・キーワード単位の読み上げ）');
-    setTimeout(() => setSavedNote(''), 4000);
+    setSavedNote(e?.error === 'full'
+      ? `保存した所が${AUDIO_PINNED_MAX}件でいっぱいです。🕘の「保存した所」から要らないものを消してから保存してください`
+      : e ? `💾 保存しました：${historyTitle(e)}（${positionText(e)}）。🕘の「保存した所」から開けます`
+        : 'この読み上げ方は保存できません（連結学習モード・キーワード単位の読み上げ）');
+    setTimeout(() => setSavedNote(''), 5000);
   };
   useEffect(() => subscribeAudioHistory(setHistory), []);
   const live = snap.hasPlan && snap.started;
@@ -75,7 +78,7 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
             <button type="button" className="mini-history-save" onClick={saveHere}>💾 いま聞いている所を保存する</button>
           )}
           {history.length === 0 && <p className="mini-history-empty">まだ履歴はありません。科目などを選んで再生すると、ここに残ります。</p>}
-          {pins.length > 0 && <p className="mini-history-sec">💾 保存した所（消すまで残ります）</p>}
+          {pins.length > 0 && <p className="mini-history-sec">💾 保存した所（消すまで残ります・{pins.length}/{AUDIO_PINNED_MAX}件）</p>}
           <ul>{pins.map(renderItem)}</ul>
           {autos.length > 0 && <p className="mini-history-sec">🕘 最近聞いたもの（自動）</p>}
           <ul>{autos.map(renderItem)}</ul>

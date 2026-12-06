@@ -51,10 +51,10 @@ test('誤答・△✕の履歴：並び（ids）と聞いた印（heard）を持
   assert.deepEqual(e.ids, ['a', 'b', 'c', 'd']);
   assert.deepEqual(e.heard, ['a', 'c']);
   assert.equal(e.total, 4);
-  assert.equal(e.index, 3); // 表示は再生を始める位置＝最後に聞いたc（3番目）の次のd
+  assert.equal(e.index, 1); // 最後に聞いていた問題（qid=b、まだ答えを聞いていない）から
   assert.equal(e.key, 'review|誤答・△✕ 解剖学');
   assert.equal(historyTitle(e), '誤答・△✕ 解剖学');
-  assert.equal(positionText(e), '4 / 4（聞いた2問）');
+  assert.equal(positionText(e), '2 / 4（聞いた2問）');
   assert.deepEqual(reviewReplayIds(e), ['b', 'd']);
   const done = normalizeEntry({ ...e, heard: ['a', 'b', 'c', 'd'] });
   assert.equal(done.done, true);
@@ -153,4 +153,27 @@ test('reviewResumePlan：並びはそのままで、聞いた所の続きから�
   assert.equal(reviewResumePlan({ ids: ['a', 'b', 'c'], heard: [] }).start, 0);
   // 途中を飛ばしていた時は、最後に聞いた所の次から
   assert.equal(reviewResumePlan({ ids: ['a', 'b', 'c', 'd'], heard: ['a', 'c'] }).start, 3);
+});
+
+test('reviewResumePlan：最後に聞いていた問題（qid）を基準にする', async () => {
+  const { reviewResumePlan } = await import('../src/lib/audioPlayHistory.js');
+  // バーで d へ飛んで、まだ答えを聞かないうちに閉じた → d から
+  assert.equal(reviewResumePlan({ ids: ['a', 'b', 'c', 'd', 'e'], heard: ['a'], qid: 'd' }).start, 3);
+  // d まで聞き終えていた → 次のまだ聞いていない e から
+  assert.equal(reviewResumePlan({ ids: ['a', 'b', 'c', 'd', 'e'], heard: ['a', 'd'], qid: 'd' }).start, 4);
+  // 最後まで聞いていたら、飛ばした所へ戻る
+  assert.equal(reviewResumePlan({ ids: ['a', 'b', 'c'], heard: ['a', 'c'], qid: 'c' }).start, 1);
+});
+
+test('保存したものがいっぱいの時は保存しない（押し出さない）', async () => {
+  const mod = await import('../src/lib/audioPlayHistory.js');
+  const store = {};
+  globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+  const pins = Array.from({ length: mod.AUDIO_PINNED_MAX }, (_, i) => ({ subject: `科目${i}`, index: 0, total: 5, pinned: true, pinId: `p${i}`, at: i }));
+  store[mod.AUDIO_HISTORY_KEY] = JSON.stringify(pins);
+  mod.setCurrentAudioContext(() => ({ subject: '解剖学', index: 2, total: 10 }));
+  assert.deepEqual(mod.saveCurrentAsPinned(1000), { error: 'full' });
+  assert.equal(mod.loadAudioHistory().filter((x) => x.pinned).length, mod.AUDIO_PINNED_MAX);
+  mod.setCurrentAudioContext(null);
+  delete globalThis.localStorage;
 });

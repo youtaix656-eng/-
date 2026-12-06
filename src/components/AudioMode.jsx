@@ -757,6 +757,15 @@ export default function AudioMode({
       // 並びは元のまま全部、続きの位置から始める（以前は未聴だけに組み直していて、番号も総数も変わった）
       const { ids: playIds, start: startAt } = reviewResumePlan(entry);
       const restart = !!entry.done;
+      // 💾で保存した所（その時点の写し）から開いた時は、同じ題の自動の履歴にある「聞いた印」も合わせる。
+      // 以前は写しの古い印だけで聞き直し始め、続けて聞くと自動の履歴が古い印で上書きされ、
+      // そのあと聞いた分の印が消えていた（例：黄色い丸の本で500問聞いた印が、50問ぶんに戻る）。
+      const playSet = new Set(playIds.map(String));
+      const autoSame = entry.pinned
+        ? loadAudioHistory().find((h) => !h.pinned && h.key === historyKeyOf({ kind: 'review', title: entry.title }))
+        : null;
+      const heardIds = new Set((entry.heard || []).map(String));
+      if (autoSame && !autoSame.done) (autoSame.heard || []).forEach((id) => { if (playSet.has(String(id))) heardIds.add(String(id)); });
       rebuildStop();
       // 前の束の自己採点の数を持ち越さない（終わった時の正答率・「聞くだけ」の数がずれる）
       setSessionGradedCount(0); setSessionWrong([]); setSessionWrongKinds({}); setSessionLatencies([]);
@@ -771,11 +780,11 @@ export default function AudioMode({
       quickMinuteActiveRef.current = null;
       reviewSessionRef.current = {
         key: historyKeyOf(entry), title: entry.title, sessionKind: entry.sessionKind || '',
-        ids: [...(entry.ids || [])], heard: new Set(entry.done || restart ? [] : (entry.heard || [])), sig: null,
+        ids: [...(entry.ids || [])], heard: new Set(entry.done || restart ? [] : heardIds), sig: null,
       };
       pendingJumpRef.current = {
         review: true, playIds, key: entry.key || historyKeyOf(entry), autoPlay: !!autoPlayIt,
-        done: !!entry.done, heardCount: (entry.heard || []).length, startAt, at: Date.now(),
+        done: !!entry.done, heardCount: heardIds.size, startAt, at: Date.now(),
       };
       cameFromResumeRef.current = true;
       setJumpNonce((n) => n + 1);
@@ -2364,9 +2373,17 @@ export default function AudioMode({
       sess = { key, title, sessionKind: kind, ids, heard: new Set(ids.filter((id) => prevHeard.has(id))), sig: planSig };
       reviewSessionRef.current = sess;
     } else if (!sess.sig) sess.sig = planSig;
-    if (!snap.playing) return;
-    // 今の問題の解答（または解説）まで読み進んだら「聞いた」に入れる
+    // 一時停止中でも、⏭・バー・区切りで位置を動かしたら「どこにいるか」だけは残す（聞いた印は付けない）。
+    // 以前は再生中だけ書いていたため、止めたまま200問目へ移って閉じると、続きが前の位置に戻っていた。
     const curId = snap.display?.q?.id;
+    if (!snap.playing) {
+      const pmark = `${sess.key}|${curId}|${sess.heard.size}|${sess.ids.length}`;
+      if (curId == null || lastReviewWriteRef.current === pmark) return;
+      lastReviewWriteRef.current = pmark;
+      writeReviewHistory(sess);
+      return;
+    }
+    // 今の問題の解答（または解説）まで読み進んだら「聞いた」に入れる
     if (curId != null && (snap.phase === PHASES.ANSWER || snap.phase === PHASES.NOTE)) sess.heard.add(String(curId));
     // 表面だけ・裏面だけの読み上げには解答の段が無いので、1件を最後まで読み終えた知らせでも数える
     if (snap.completedId != null && snap.completedSeq !== lastCompletedSeqRef.current) {
@@ -2419,6 +2436,9 @@ export default function AudioMode({
         subject: source === 'filter' ? filterSubject : '', genre: source === 'filter' ? filterGenre : '',
         keyword: source === 'filter' ? filterKeyword : '', round: source === 'filter' ? filterRound : '',
         index: idx, total: builtPlan.length, label: q?.subject || '', text: q?.question || '', qid: q?.id ?? '',
+        // 画面・声と同じ問題番号で保存する（以前は位置で出していて「2 / 124」と、同じ所が1つずれて見えた）
+        qNo: engine.getSnapshot().display?.qNo || 0,
+        qTotal: builtPlan.reduce((m, b) => Math.max(m, b.display?.qNo || 0), 0),
         target: reviewTarget || null, offset: reviewOffset || 0,
       };
     });

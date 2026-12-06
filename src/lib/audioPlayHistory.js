@@ -17,7 +17,7 @@ export const AUDIO_PINNED_MAX = 20;
 // 同じ順番から再開できるように。heard＝その中で解答まで聞き終えた問題（未聴だけ再開するのに使う）。
 export const REVIEW_IDS_MAX = 4000;
 // 押し出さない束：黄色い丸「◯✕生理学問題集 第5版」（全1600問ほどを何日もかけて聞くので、
-// ほかの束を12件聞いただけで聞いた印が消えないように。lib/seiriBook.js）。
+// ほかの束を30件聞いただけで聞いた印が消えないように。lib/seiriBook.js）。
 export const PROTECTED_HISTORY_KEYS = new Set([`review|${SEIRI_BOOK_TITLE}`]);
 
 export function historyKeyOf(e) {
@@ -73,7 +73,7 @@ export function normalizeEntry(e) {
     entry.total = uniq.length;
     entry.done = heard.length >= uniq.length;
     // 表示の位置＝押した時に再生が始まる位置（続きの問題）。表示と実際の再生位置を食い違わせない。
-    entry.index = entry.done ? 0 : reviewResumePlan({ ids: uniq, heard }).start;
+    entry.index = entry.done ? 0 : reviewResumePlan({ ids: uniq, heard, qid: entry.qid }).start;
   }
   entry.key = historyKeyOf(entry);
   if (e.pinned) {
@@ -106,6 +106,17 @@ export function reviewResumePlan(entry) {
   if (ids.length === 0) return { ids: [], start: 0 };
   const heard = new Set(Array.isArray(entry?.heard) ? entry.heard.map(String) : []);
   if (entry?.done || ids.every((id) => heard.has(id))) return { ids, start: 0 };
+  // 最後に聞いていた問題（qid）が分かれば、そこを基準にする（2026-12-06）。以前は「聞いた印」だけで
+  // 決めていたため、バーで200問目へ飛んでまだ答えを聞かないうちに閉じる・💾で保存すると、
+  // 続きが前に聞いた所（例：31問目）へ戻っていた。まだ聞いていなければその問題から、
+  // 聞き終えていればその次のまだ聞いていない問題から。
+  const cur = entry?.qid ? ids.indexOf(String(entry.qid)) : -1;
+  if (cur >= 0) {
+    if (!heard.has(ids[cur])) return { ids, start: cur };
+    let s = ids.findIndex((id, i) => i > cur && !heard.has(id));
+    if (s < 0) s = ids.findIndex((id) => !heard.has(id));
+    return { ids, start: Math.max(0, s) };
+  }
   let last = -1;
   ids.forEach((id, i) => { if (heard.has(id)) last = i; });
   let start = ids.findIndex((id, i) => i > last && !heard.has(id));
@@ -123,7 +134,7 @@ export function upsertHistory(list, entry) {
   const base = (Array.isArray(list) ? list : []).map(normalizeEntry).filter(Boolean);
   if (!e) return base;
   const rest = base.filter((x) => x.key !== e.key);
-  // 自動の履歴（最大12件）と、本人が保存したもの（最大20件）は別々に数える
+  // 自動の履歴（最大30件）と、本人が保存したもの（最大20件）は別々に数える
   const autos = [e, ...rest].filter((x) => !x.pinned && !PROTECTED_HISTORY_KEYS.has(x.key)).slice(0, AUDIO_HISTORY_MAX);
   const kept = [e, ...rest].filter((x) => !x.pinned && PROTECTED_HISTORY_KEYS.has(x.key));
   const pins = [e, ...rest].filter((x) => x.pinned).slice(0, AUDIO_PINNED_MAX);
@@ -218,12 +229,14 @@ export function currentReviewTitle() {
   try { ctx = currentContextProvider ? currentContextProvider() : null; } catch { ctx = null; }
   return ctx && ctx.kind === 'review' ? historyTitle(ctx) : '';
 }
-// 戻り値：保存した1件（保存できない読み上げ方なら null）
+// 戻り値：保存した1件（保存できない読み上げ方なら null、保存したものがいっぱいなら { error:'full' }）
 export function saveCurrentAsPinned(now = Date.now()) {
   let ctx = null;
   try { ctx = currentContextProvider ? currentContextProvider() : null; } catch { ctx = null; }
   if (!ctx) return null;
   const list = loadAudioHistory();
+  // 保存したものは押し出さない約束なので、いっぱいの時は保存しない（以前は黙って一番古いものを消していた）
+  if (list.filter((x) => x.pinned).length >= AUDIO_PINNED_MAX) return { error: 'full' };
   const theme = historyTitle(normalizeEntry({ ...ctx, pinName: '' }) || ctx).replace(/\s+/g, '・').replace(/_/g, '・');
   const d = new Date(now);
   const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
