@@ -44,6 +44,7 @@ class BackgroundAudioPlugin : Plugin() {
                 val action = intent.getStringExtra(BackgroundAudioService.EXTRA_ACTION) ?: return
                 val data = JSObject()
                 data.put("action", action)
+                intent.getStringExtra(BackgroundAudioService.EXTRA_REASON)?.let { data.put("reason", it) }
                 notifyListeners("controlAction", data)
             }
         }
@@ -75,6 +76,32 @@ class BackgroundAudioPlugin : Plugin() {
                 context.startService(i)
             } catch (e: Exception) {
                 // noop（裏で起動できない時は onTaskRemoved が片付ける）
+            }
+        }
+    }
+
+    // 画面の中身のプロセスが止められて作り直した印を返して消す（JS が開いた時に一度だけ知らせる）
+    @PluginMethod
+    fun takeRecovered(call: PluginCall) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val at = prefs.getLong(KEY_RENDERER_GONE, 0L)
+        if (at > 0) prefs.edit().remove(KEY_RENDERER_GONE).commit()
+        call.resolve(JSObject().put("recovered", at > 0).put("at", at))
+    }
+
+    companion object {
+        const val DONE_CHANNEL = "shinkyu_audio_done"
+        const val INFO_CHANNEL = "shinkyu_info"
+        private const val PREFS = "shinkyu_audio_state"
+        private const val KEY_RENDERER_GONE = "rendererGoneAt"
+
+        @JvmStatic
+        fun markRendererGone(ctx: Context) {
+            try {
+                ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putLong(KEY_RENDERER_GONE, System.currentTimeMillis()).commit()
+            } catch (e: Exception) {
+                // noop
             }
         }
     }
@@ -260,11 +287,6 @@ class BackgroundAudioPlugin : Plugin() {
         } catch (e: Exception) {
             call.reject("設定を開けませんでした")
         }
-    }
-
-    companion object {
-        const val DONE_CHANNEL = "shinkyu_audio_done"
-        const val INFO_CHANNEL = "shinkyu_info"
     }
 
     @PluginMethod

@@ -6851,3 +6851,28 @@ deck「生理学 ○×（第1〜2章の範囲・自作）」）。**本の問題
 - `npm run build` と `node --test`（現状240件）を通す。
 - 可能なら Chromium（`/opt/pw-browsers/chromium-1194/chrome-linux/chrome`）で
   プレビュー描画を確認（`npm run preview` → Playwrightでスクリーンショット）。
+
+## アプリ版（Android）で音声が途中で止まる、への対策9件（2026-12-07追加）
+ユーザー報告「Androidアプリで音声が途中で止まってしまう。改善最大30こ」。Kotlin と読み上げの部品を読み直して、
+止まりうる所を9件だけ直した（水増ししない）。**どれも実機では未確認**（GitHub Actions のビルドが通るところまで）。
+1. **stop の直後に並べた読み上げを端末の読み上げが黙って捨てると、終わりの知らせが来ず1分以上止まっていた**
+   （⏭・バーで移った直後など）。`NativeTtsPlugin.kt` の `watchStart`：始まらないまま何も話していなければ1回だけ並べ直し、
+   2回目も始まらなければエンジンを作り直して失敗として返す。無音の間も同じ見張り（止められた扱いで返す）。
+2. JS の見張り（`speech.js` の `speakOneNative`）が読み終わるはずの時間の2倍（短い文でも約1分半）待っていた。1倍にし、
+   時間が過ぎたらエンジンを作り直す（`NativeTts.reset`）。
+3. **ネットの声だと、画面を消している間・電波の弱い所で失敗し続けた**。端末の中で読める日本語の声があればそちらを使う
+   （`preferOfflineVoice`。ネットの失敗の時も切り替える）。
+4. **読み上げが続けて3回失敗すると、全部を黙って飛ばして「聞き終えた」になっていた**（`audioEngine.js` の `FAIL_STOP_AFTER`）。止めて知らせる。
+5. **電話以外の一時的な音の取り上げ（ほかのアプリの短い音声など）でも止めていて、戻る知らせが来ないと止まったままだった**。
+   止めるのは電話中・着信中だけ（`BackgroundAudioService.kt` の `inCall`）。
+6. 止めた理由（電話・イヤホンが外れた・イヤホンやロック画面のボタン・続けて失敗）を下部バーで知らせる
+   （`EXTRA_REASON`→`controlAction` の `reason`→`audioEngine` の `stopNote`→`MiniPlayer.jsx` の `STOP_NOTES`）。
+7. **画面が見えていない間は WebView の中身のプロセスの優先度が下がり、メモリ不足で先に止められていた**。再生中に裏へ回る時は
+   下げさせない（`MainActivity.onPause` の `setRendererPriorityPolicy(IMPORTANT, false)`、戻ったら元に戻す）。
+8. **中身のプロセスが止められるとアプリごと落ちていた**。落とさずに作り直し（`onRenderProcessGone` で true）、次に開いた時に
+   一度だけ知らせる（`BackgroundAudio.takeRecovered`、バーが無くても出す）。続きは1問ごとに保存済みなので▶で戻れる。
+9. **音声学習を聞きながら一問一答・フラッシュカード・ハリオを使うと、問題を移るたびに読み上げが切れていた**
+   （画面の部品が `cancelSpeech` を呼んでいた）。`speech.js` の `cancelSpeechUnlessAudioPlaying` に替えた（本人が押した読み上げは今までどおり止める）。
+- あわせて：6時間で外れる WakeLock を、再生中の更新のたびに掛け直す。
+- 検証：`npm test` 2799件・build・validate・サイズ通過。Playwright（`window.Capacitor` を差し替え・幅360px）で、イヤホン・電話・電話のあと・
+  続けて失敗の知らせ、作り直しの知らせ、再生中に一問一答を開いても読み上げが止められない、を確認（エラー0件）。

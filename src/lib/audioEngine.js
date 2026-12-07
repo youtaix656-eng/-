@@ -134,11 +134,12 @@ function initNativeControl() {
   nativeControlInit = true;
   // 通知のボタン（前へ/再生・一時停止/次へ）操作をアプリの通常の制御に変換する
   // （プレーンなWeb版では何も起きない。android/のBackgroundAudioPlugin.ktが送る）。
-  onNativeAudioControl(({ action } = {}) => {
+  onNativeAudioControl(({ action, reason } = {}) => {
     if (action === 'playPause') toggle();
-    // 電話がかかってきた・イヤホンが外れた・イヤホンのボタン（BackgroundAudioService.kt）
-    else if (action === 'pause') { if (state.playing) stop(); }
-    else if (action === 'play') { if (!state.playing) play(); }
+    // 電話がかかってきた・イヤホンが外れた・イヤホンのボタン（BackgroundAudioService.kt）。
+    // なぜ止めたかを画面で知らせる（黙って止まったように見せない。MiniPlayer.jsx が出す）
+    else if (action === 'pause') { if (state.playing) { stop(); if (reason) noteStop(reason); } }
+    else if (action === 'play') { if (!state.playing) { play(); if (reason === 'call') noteStop('callEnd'); } }
     else if (action === 'next') skip(1);
     else if (action === 'prev') skip(-1);
   });
@@ -251,6 +252,7 @@ async function playOne(item, signal) {
     if (signal.aborted) return;
     // pass：2回続けて読む時の何回目か（1回目は省略＝1）。画面と声の聞き取りが、どちらの回かで動きを変える
     if (step.phase) emit({ phase: step.phase, pass: step.pass || 1 });
+    let spokeFailed = false;
     if (step.say) {
       // 1つの読み上げが失敗しても（音声エンジンの一時的なエラー・通信の失敗など）、そこで
       // 全体を止めない。以前は1回のエラーで再生のループごと抜け、画面は「再生中」のまま
@@ -280,8 +282,17 @@ async function playOne(item, signal) {
           throw new DOMException('aborted', 'AbortError');
         }
         console.warn('読み上げを1つ飛ばしました', e);
+        speakFailStreak += 1;
+        if (speakFailStreak >= FAIL_STOP_AFTER) {
+          speakFailStreak = 0;
+          stop();
+          noteStop('failing');
+          throw new DOMException('aborted', 'AbortError');
+        }
         await wait(400, signal);
+        spokeFailed = true;
       }
+      if (!spokeFailed) speakFailStreak = 0;
     }
     // 穴埋めの「ピー」：言葉で「ピー」と読まず、本物の短い音を鳴らす
     if (step.tone) {
@@ -320,6 +331,16 @@ async function playOne(item, signal) {
 
 let completedSeq = 0;
 let requeued = new Set();
+// 止めた理由の知らせ（電話・イヤホンが外れた・続けて読めなかった等）。seq が変わった時だけ画面が出す
+let stopNoteSeq = 0;
+function noteStop(reason) {
+  stopNoteSeq += 1;
+  emit({ stopNote: { reason, seq: stopNoteSeq } });
+}
+// 続けて読めなかった回数。1つの失敗は飛ばして進むが、続けて失敗する時は全部を黙って飛ばし
+// 「聞き終えた」になる（＝途中で止まったように聞こえる）ので、止めて知らせる。
+const FAIL_STOP_AFTER = 3;
+let speakFailStreak = 0;
 
 // トラック内で再登場：△✕にした問題を、今の位置から ahead 問あとにもう一度入れる（1問につき1回まで）。
 // 画面側の束（AudioMode の plan）は変えず、エンジンが読んでいる束にだけ差し込む。
@@ -393,6 +414,7 @@ export function play() {
   // 読み上げのループが2本同時に走り、2つの問題が重なって読まれていた。
   if (running) return;
   clearResumeTimer();
+  speakFailStreak = 0;
   requestWakeLock();
   initVisibility();
   startKeepAlive();

@@ -3,7 +3,7 @@ import { figureFor } from '../data/figures.jsx';
 import { MISS_TYPES } from '../lib/missTypes.js';
 import { variantsOf } from '../lib/synonyms.js';
 import { useMindmapData } from '../lib/mindmapDataLoader.js';
-import { speak, cancelSpeech, isSpeechSupported } from '../lib/speech.js';
+import { speak, cancelSpeech, isSpeechSupported, cancelSpeechUnlessAudioPlaying } from '../lib/speech.js';
 
 // 1問を表示し、解答・正誤判定・解説・メモを扱う共通コンポーネント
 //
@@ -100,7 +100,7 @@ export default function QuestionCard({
     setAddedKw([]);
     setWhy('');
     setZoom(false);
-    try { cancelSpeech(); } catch { /* noop */ }
+    try { cancelSpeechUnlessAudioPlaying(); } catch { /* noop */ }
   }, [question.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 高速回転モード（#6）：3秒たったら自動で答え（裏）を表示。自力想起の合図。

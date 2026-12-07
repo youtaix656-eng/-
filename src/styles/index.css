@@ -4128,6 +4128,9 @@ code.block {
 /* 下部バー：いま聞いているところを保存（2026-11-22） */
 .mini-saved-note { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 6px); background: var(--navy-dark); color: #fff; font-size: 12px; padding: 6px 10px; border-radius: 8px; text-align: center; }
 .mini-pin { margin-right: 4px; }
+/* バーを出していない時の知らせ（バーのある位置のすぐ上に出す） */
+.mini-saved-note.mini-note-fixed { position: fixed; z-index: 29; max-width: calc(var(--max-w) - 16px); margin: 0 auto; bottom: calc(var(--nav-h) + 8px + env(safe-area-inset-bottom, 0px)); }
+.mini-saved-note.mini-note-fixed.lifted { bottom: calc(var(--nav-h) + var(--roadmap-bar-h) + 8px + env(safe-area-inset-bottom, 0px)); }
 /* 赤い◀▶を足して5つ並ぶので、幅の狭い端末ではすき間を詰める（はみ出さない） */
 @media (max-width: 360px) {
   .player-controls { gap: 8px; }

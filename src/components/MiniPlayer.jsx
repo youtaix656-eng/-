@@ -7,6 +7,16 @@ import {
   pinHistoryEntry, currentHistoryKey, heardCount, PROTECTED_HISTORY_KEYS,
   AUDIO_HISTORY_SAVE_FAILED, OPEN_AUDIO_HISTORY,
 } from '../lib/audioPlayHistory.js';
+import { nativeTakeRecovered } from '../lib/nativeBridge.js';
+
+// 端末の側で止めた理由（audioEngine.js の stopNote）。黙って止まったように見せない
+const STOP_NOTES = {
+  call: '📞 電話のため止めました。電話が終わると続きから再生します',
+  callEnd: '📞 電話が終わったので、続きから再生します',
+  noisy: '🎧 イヤホンが外れたので止めました。▶で続きから再生します',
+  button: '⏸ イヤホン・ロック画面のボタンで止まりました。▶で続きから再生します',
+  failing: '⚠️ 読み上げが続けて失敗したので止めました。端末の読み上げの設定（日本語の音声データ）を確かめてから▶で続きから再生してください',
+};
 
 // どの画面からでも表示される音声ミニプレーヤー。
 // 音声学習で再生を始めた後に他の画面へ移っても、ここから停止・スキップできる。
@@ -21,11 +31,28 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
   const [savedNote, setSavedNote] = useState('');
   // 知らせの消える時刻は1つだけ（続けて2回押すと、1回目の消す予約が2回目の知らせを早く消していた）
   const noteTimerRef = useRef(null);
-  const showNote = (text) => {
+  const showNote = (text, ms = 5000) => {
     setSavedNote(text);
     clearTimeout(noteTimerRef.current);
-    noteTimerRef.current = setTimeout(() => setSavedNote(''), 5000);
+    noteTimerRef.current = setTimeout(() => setSavedNote(''), ms);
   };
+  // 止めた理由（電話・イヤホンが外れた・続けて読めなかった）を知らせる
+  const stopSeq = snap.stopNote?.seq || 0;
+  useEffect(() => {
+    if (!stopSeq) return;
+    const t = STOP_NOTES[snap.stopNote?.reason];
+    if (t) showNote(t, 10000);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stopSeq]);
+  // アプリ版：画面の中身が端末に止められて作り直した時は、開いた時に一度だけ知らせる
+  useEffect(() => {
+    let alive = true;
+    nativeTakeRecovered().then((r) => {
+      if (alive && r) showNote('🔄 端末のメモリ不足で画面が止められたため、読み込み直しました。下のバーの▶で前回の続きから再生できます', 15000);
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => () => clearTimeout(noteTimerRef.current), []);
   const noteForPin = (e) => (e?.error === 'full'
     ? `保存した所が${AUDIO_PINNED_MAX}件でいっぱいです。🕘の「保存した所」から要らないものを消してから保存してください`
@@ -66,7 +93,10 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
   // 「続きから」に出すのは自動の履歴の先頭（本人が保存したものは🕘の一覧から開く）
   const last = history.find((h) => !h.pinned) || history[0] || null;
   // 再生中・一時停止中はいまの内容。そうでなければ、最後に聞いていたところ（閉じる前の続き）。
-  if (!live && (!last || dismissed)) return null;
+  if (!live && (!last || dismissed)) {
+    // バーを出さない時も、止めた理由・作り直した知らせは出す（黙らない）
+    return savedNote ? <div className={`mini-saved-note mini-note-fixed${lifted ? ' lifted' : ''}`} role="status">{savedNote}</div> : null;
+  }
 
   const d = snap.display;
   const label = live ? (currentReviewTitle() || labelOf(d)) : historyTitle(last);

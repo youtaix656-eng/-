@@ -160,6 +160,18 @@ export function onNativeAudioControl(handler) {
   }
 }
 
+// 画面の中身のプロセスが端末に止められて作り直したか（一度だけ true。MainActivity.java が印を付ける）
+export async function nativeTakeRecovered() {
+  const p = plugin();
+  if (!p || typeof p.takeRecovered !== 'function') return false;
+  try {
+    const r = await p.takeRecovered({});
+    return !!r?.recovered;
+  } catch (e) {
+    return false;
+  }
+}
+
 // ── ファイルの書き出し（アプリ版だけ） ──────────────────────────────
 // Android の WebView は <a download> でファイルを保存しない（押しても何も起きない）ので、
 // アプリ版ではネイティブ側（android/ の BackupFilePlugin.kt）に代わりに書かせる。

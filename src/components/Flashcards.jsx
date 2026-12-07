@@ -4,7 +4,7 @@ import { figureFor } from '../data/figures.jsx';
 import { CHOICE_QUIZ_SUBJECTS, subjectMatches } from '../data/examScope.js';
 import { loadFlashcardSrs, gradeFlashcard, weakCardIds, cardMastered, cardWrongCount } from '../lib/flashcardSrs.js';
 import { effectiveTags } from '../lib/query.js';
-import { speak, cancelSpeech, getVoices, isSpeechSupported } from '../lib/speech.js';
+import { speak, cancelSpeech, getVoices, isSpeechSupported, cancelSpeechUnlessAudioPlaying } from '../lib/speech.js';
 
 function shuffle(arr) {
   const a = [...arr];
@@ -53,7 +53,7 @@ export default function Flashcards({ store, onNavigate, focusKeyword, onConsumeK
 
   // カードを離れる・切り替える時は読み上げ中の音声を止める（前のカードの声が被らないように）
   useEffect(() => {
-    return () => cancelSpeech();
+    return () => cancelSpeechUnlessAudioPlaying();
   }, [idx, mode]);
 
   // 語呂合わせノートからの連携：指定キーワードに関連する問題の科目へ切り替える

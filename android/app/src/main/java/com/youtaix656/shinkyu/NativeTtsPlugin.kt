@@ -5,6 +5,8 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.getcapacitor.JSObject
@@ -39,6 +41,13 @@ class NativeTtsPlugin : Plugin() {
     private var langMissing = false
     private var restarting = false
 
+    // 話し始めた（onStart が来た）読み上げの id。stop の直後に並べた読み上げを、端末の読み上げが
+    // 黙って捨てることがある（よく知られた挙動）。その時は終わりの知らせが二度と来ず、JS 側が
+    // 1分近く待ったまま止まっていた。始まらないまま何も話していなければ、1回だけ並べ直す。
+    private val started = ConcurrentHashMap.newKeySet<String>()
+    private val handler = Handler(Looper.getMainLooper())
+    private val START_CHECK_MS = 4000L
+
     override fun load() {
         initEngine()
     }
@@ -63,7 +72,26 @@ class NativeTtsPlugin : Plugin() {
         initError = null
         // 「メディアの音量」で鳴らす（着信音・通知の音量にならないように）
         try { tts?.setAudioAttributes(audioAttrs()) } catch (e: Exception) { }
+        preferOfflineVoice()
         return true
+    }
+
+    // 選ばれている日本語の声がネットにつながないと読めない声だと、画面を消している間・電波の
+    // 弱い所で読み上げが失敗し続け、問題を次々に飛ばして止まったように聞こえる。端末の中で
+    // 読める日本語の声があれば、そちらを使う（無ければ今のまま）。
+    private fun preferOfflineVoice() {
+        try {
+            val engine = tts ?: return
+            val cur = engine.voice
+            if (cur != null && !cur.isNetworkConnectionRequired && cur.locale.language == "ja") return
+            val local = engine.voices?.filter {
+                it.locale.language == "ja" && !it.isNetworkConnectionRequired &&
+                    !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+            }?.maxByOrNull { it.quality } ?: return
+            engine.voice = local
+        } catch (e: Exception) {
+            // noop（声の一覧が取れない端末は今のまま）
+        }
     }
 
     private fun initEngine() {
@@ -77,21 +105,25 @@ class NativeTtsPlugin : Plugin() {
                 initError = "端末の読み上げエンジンを使えませんでした。端末の設定（ユーザー補助 → テキスト読み上げ）を確認してください。"
             }
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
+                override fun onStart(utteranceId: String?) {
+                    utteranceId?.let { started.add(it) }
+                }
                 override fun onDone(utteranceId: String?) {
-                    utteranceId?.let { pending.remove(it)?.resolve(JSObject().put("canceled", false)) }
+                    utteranceId?.let { started.remove(it); pending.remove(it)?.resolve(JSObject().put("canceled", false)) }
                 }
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     utteranceId?.let { pending.remove(it)?.reject("読み上げに失敗しました") }
                 }
                 override fun onError(utteranceId: String?, errorCode: Int) {
-                    utteranceId?.let { pending.remove(it)?.reject("読み上げに失敗しました（$errorCode）") }
+                    // ネットの声で失敗した時は、端末の中の声に替えて次から読めるようにする
+                    if (errorCode == TextToSpeech.ERROR_NETWORK || errorCode == TextToSpeech.ERROR_NETWORK_TIMEOUT) preferOfflineVoice()
+                    utteranceId?.let { started.remove(it); pending.remove(it)?.reject("読み上げに失敗しました（$errorCode）") }
                     // 読み上げエンジンが落ちた（ほかのアプリの更新・メモリ不足で切られた等）。作り直す
                     if (errorCode == TextToSpeech.ERROR_SERVICE) restartEngine()
                 }
                 override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                    utteranceId?.let { pending.remove(it)?.resolve(JSObject().put("canceled", true)) }
+                    utteranceId?.let { started.remove(it); pending.remove(it)?.resolve(JSObject().put("canceled", true)) }
                 }
             })
             restarting = false
@@ -163,6 +195,18 @@ class NativeTtsPlugin : Plugin() {
             val params = Bundle()
             params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume)
             val r = engine.speak(text, TextToSpeech.QUEUE_ADD, params, id)
+            if (r == TextToSpeech.SUCCESS) watchStart(id, 0) {
+                // 捨てられていた：同じ文をもう一度並べる（同じ呼び出しに結びつけ直す）
+                val again = "u" + (++seq)
+                pending[again] = call
+                if (tts?.speak(text, TextToSpeech.QUEUE_ADD, params, again) != TextToSpeech.SUCCESS) {
+                    pending.remove(again)
+                    call.reject("読み上げを始められませんでした")
+                } else watchStart(again, 1) {
+                    // 2回目も始まらない：飛ばしたことにして JS へ返す（JS が続けて失敗を数えて止める）
+                    call.reject("読み上げが始まりませんでした")
+                }
+            }
             if (r != TextToSpeech.SUCCESS) {
                 pending.remove(id)
                 if (call.getBoolean("_retried") != true) {
@@ -175,6 +219,33 @@ class NativeTtsPlugin : Plugin() {
                 }
             }
         }
+    }
+
+    // 並べた読み上げが始まったかを見張る。前のものを話している間（isSpeaking）は待ち続け、
+    // 何も話していないのに始まらない時だけ onLost を呼ぶ（その id はもう待たない）。
+    private fun watchStart(id: String, tries: Int, onLost: () -> Unit) {
+        var quiet = 0
+        val check = object : Runnable {
+            override fun run() {
+                if (!pending.containsKey(id) || started.contains(id)) return
+                val speaking = try { tts?.isSpeaking == true } catch (e: Exception) { false }
+                if (speaking) { quiet = 0; handler.postDelayed(this, START_CHECK_MS); return }
+                quiet += 1
+                if (quiet < 2) { handler.postDelayed(this, START_CHECK_MS); return }
+                if (pending.remove(id) != null) {
+                    if (tries >= 1 && id.startsWith("u")) restartEngine()
+                    onLost()
+                }
+            }
+        }
+        handler.postDelayed(check, START_CHECK_MS)
+    }
+
+    // JS 側の見張りが「読み上げが止まったまま」と判断した時に、エンジンを作り直す
+    @PluginMethod
+    fun reset(call: PluginCall) {
+        restartEngine()
+        call.resolve()
     }
 
     // 無音の間（問題と答えの間など）も読み上げの列の中で取る。WebView の setTimeout は
@@ -195,6 +266,8 @@ class NativeTtsPlugin : Plugin() {
             val id = "s" + (++seq)
             pending[id] = call
             val r = engine.playSilentUtterance(ms.toLong(), TextToSpeech.QUEUE_ADD, id)
+            // 無音が捨てられた時は、止められた扱いで返す（JS 側が残りの時間を数える）
+            if (r == TextToSpeech.SUCCESS) watchStart(id, 1) { call.resolve(JSObject().put("canceled", true)) }
             if (r != TextToSpeech.SUCCESS) {
                 pending.remove(id)
                 call.reject("無音を入れられませんでした")
@@ -249,6 +322,7 @@ class NativeTtsPlugin : Plugin() {
         // onStop が来ない端末もあるので、残っている分はここで返す
         val ids = pending.keys.toList()
         ids.forEach { pending.remove(it)?.resolve(JSObject().put("canceled", true)) }
+        started.clear()
         call.resolve()
     }
 

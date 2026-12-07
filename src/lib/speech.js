@@ -4,6 +4,7 @@
 // ファイル書き出しは行わず、アプリ内での再生のみ。
 
 import { synthesizeSpeech } from './voiceClone.js';
+import { isAudioPlaying } from './runtimeFlags.js';
 
 // アプリ版（Android の WebView）には speechSynthesis が無い。その時は Android 本体の
 // 読み上げ（android/ の NativeTtsPlugin.kt）を使う。@capacitor/core は import しない
@@ -128,13 +129,16 @@ function speakOneNative(p, text, { rate, pitch, volume, signal }) {
       if (signal.aborted) return onAbort();
       signal.addEventListener('abort', onAbort);
     }
-    // 見張り：端末の読み上げが終わりの知らせを返さないまま止まった時、黙って止まり続けない
-    const expectMs = (text.length * 300) / Math.max(0.3, rate || 1) + 15000;
+    // 見張り：端末の読み上げが終わりの知らせを返さないまま止まった時、黙って止まり続けない。
+    // 以前は読み終わるはずの時間の2倍（短い文でも約1分半）待っていて、その間は止まって聞こえた。
+    // 時間が過ぎたら読み上げエンジンを作り直してから次へ進む（固まったエンジンのまま次を並べない）。
+    const expectMs = (text.length * 300) / Math.max(0.3, rate || 1) + 12000;
     const watch = setTimeout(() => {
       if (done) return;
       try { p.stop({}); } catch (e) { /* noop */ }
+      try { if (typeof p.reset === 'function') p.reset({}); } catch (e) { /* noop */ }
       finish(resolve);
-    }, expectMs * 2);
+    }, expectMs);
     Promise.resolve(p.speak({ text, rate, pitch, volume: Math.max(0, Math.min(1, volume)) }))
       .then((r) => { clearTimeout(watch); finish(resolve, r?.canceled ? 'canceled' : undefined); })
       .catch((e) => {
@@ -272,6 +276,14 @@ export async function speak(text, { rate = 1, pitch = 1, volume = 1, voice = nul
   }
 }
 
+// 画面の部品（問題を切り替えた・カードを離れた等）が「自分の読み上げ」を止めたい時に使う。
+// 音声学習が再生中（下部バーで聞きながら一問一答などを使っている時）は止めない——以前は問題を
+// 移るたびに音声学習の読み上げまで切れていた（アプリ版は端末の読み上げが1本なのでとくに目立つ）。
+export function cancelSpeechUnlessAudioPlaying() {
+  if (isAudioPlaying()) return;
+  cancelSpeech();
+}
+
 export function cancelSpeech() {
   const p = nativeTts();
   if (p) {
@@ -360,7 +372,7 @@ export function wait(ms, signal) {
   return waitTimer(ms, signal);
 }
 
-function waitNative(p, ms, signal) {
+function waitNative(p, ms, signal, tries = 0) {
   return new Promise((resolve, reject) => {
     if (signal && signal.aborted) return reject(new DOMException('aborted', 'AbortError'));
     const start = Date.now();
@@ -384,6 +396,9 @@ function waitNative(p, ms, signal) {
       if (signal) signal.removeEventListener('abort', onAbort);
       const left = ms - (Date.now() - start);
       if (left <= 50) resolve();
+      // 残りもできるだけ端末の読み上げの列で数える（WebView のタイマーは画面を消している間に
+      // 間引かれ、間が何十秒にも延びて止まったように聞こえるため）。2回まで。
+      else if (left >= 200 && tries < 2) waitNative(p, left, signal, tries + 1).then(resolve, reject);
       else waitTimer(left, signal).then(resolve, reject);
     };
     Promise.resolve(p.silence({ ms }))

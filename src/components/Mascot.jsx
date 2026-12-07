@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { haripanMessages, MASCOT_NAME } from '../data/haripan.js';
 import { studyStreak } from '../lib/stats.js';
-import { speak, cancelSpeech, isSpeechSupported } from '../lib/speech.js';
+import { speak, cancelSpeech, isSpeechSupported, cancelSpeechUnlessAudioPlaying } from '../lib/speech.js';
 import { weakTagClusters } from '../lib/weakClusters.js';
 import { forgettingRisk } from '../lib/forgetting.js';
 import { loadStreakBreakLog, breakReasonLabel } from '../lib/streakBreak.js';
@@ -100,7 +100,7 @@ export default function Mascot({ store, onNavigate }) {
   const msg = messages[i % messages.length] || '……よう。';
 
   const next = () => {
-    cancelSpeech();
+    cancelSpeechUnlessAudioPlaying();
     setI((v) => (v + 1) % messages.length);
   };
   const readAloud = () => {

@@ -55,11 +55,24 @@ class BackgroundAudioService : Service() {
     private var noisyReceiver: BroadcastReceiver? = null
 
     // JS 側（audioEngine.js の initNativeControl）へ、通知のボタンと同じ道で操作を伝える
-    private fun sendControl(action: String) {
+    // reason：なぜ止めたか（電話・イヤホンが外れた等）。画面で知らせる（黙って止まったように見せない）
+    private fun sendControl(action: String, reason: String? = null) {
         val intent = Intent(ACTION_CONTROL)
         intent.setPackage(packageName)
         intent.putExtra(EXTRA_ACTION, action)
+        if (reason != null) intent.putExtra(EXTRA_REASON, reason)
         sendBroadcast(intent)
+    }
+
+    // 電話中・着信中か。一時的に音の出口を取られた時、止めるのはこの時だけにする。
+    // 以前はどんな一時的な取り上げ（ほかのアプリの短い音声・案内の声など）でも止めていて、
+    // 戻ってくる知らせが来ないと止まったままになった。
+    private fun inCall(): Boolean {
+        return try {
+            val am = getSystemService(AUDIO_SERVICE) as AudioManager
+            am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION ||
+                am.mode == AudioManager.MODE_RINGTONE
+        } catch (e: Exception) { false }
     }
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
@@ -67,10 +80,10 @@ class BackgroundAudioService : Service() {
             // 電話・音声アシスタントなど。止めて、戻ったら続きから
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 // このアプリ自身の聞き取り（声で採点・声で解答）が音の出口を取った時は止めない
-                if (playing && !NativeSttPlugin.isListening()) { pausedByFocus = true; sendControl("pause") }
+                if (playing && !NativeSttPlugin.isListening() && inCall()) { pausedByFocus = true; sendControl("pause", "call") }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                if (pausedByFocus) { pausedByFocus = false; sendControl("play") }
+                if (pausedByFocus) { pausedByFocus = false; sendControl("play", "call") }
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
                 // ほかのアプリ（音楽など）が鳴り始めた。ポモドーロの曲と一緒に聞く使い方を
@@ -127,7 +140,7 @@ class BackgroundAudioService : Service() {
         if (noisyReceiver != null) return
         val r = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
-                if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && playing) sendControl("pause")
+                if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && playing) sendControl("pause", "noisy")
             }
         }
         noisyReceiver = r
@@ -155,10 +168,10 @@ class BackgroundAudioService : Service() {
         val s = MediaSession(this, "shinkyu-audio")
         s.setCallback(object : MediaSession.Callback() {
             override fun onPlay() { pausedByFocus = false; sendControl("play") }
-            override fun onPause() { pausedByFocus = false; sendControl("pause") }
+            override fun onPause() { pausedByFocus = false; sendControl("pause", "button") }
             override fun onSkipToNext() { sendControl("next") }
             override fun onSkipToPrevious() { sendControl("prev") }
-            override fun onStop() { sendControl("pause") }
+            override fun onStop() { sendControl("pause", "button") }
         })
         s.isActive = true
         mediaSession = s
@@ -243,6 +256,8 @@ class BackgroundAudioService : Service() {
                 // ACTION_UPDATE：通知の差し替え（上のstartForegroundで既に反映済み）と、
                 // ロック画面・イヤホンのボタン向けの再生状態
                 updateMediaSession(title, body)
+                // 長く聞き続けて6時間の上限で外れていた時も、再生中なら掛け直す
+                if (playing && running) acquireWakeLock()
             }
         }
         return START_STICKY
@@ -360,5 +375,6 @@ class BackgroundAudioService : Service() {
         const val EXTRA_BODY = "body"
         const val EXTRA_PLAYING = "playing"
         const val EXTRA_ACTION = "action"
+        const val EXTRA_REASON = "reason"
     }
 }
