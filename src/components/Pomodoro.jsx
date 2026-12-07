@@ -261,7 +261,7 @@ export default function Pomodoro({ store, onToast }) {
         duckMusic(true);
         if (audioEngine.getSnapshot().playing) {
           audioPausedByBreakRef.current = true;
-          audioEngine.stop();
+          audioEngine.stop('pomodoro');
         }
       }
       // 前の読み上げが列に残っていたら捨ててから数え始める
@@ -291,7 +291,7 @@ export default function Pomodoro({ store, onToast }) {
     // 止めるだけで、勝手には再開しない——次に▶を押すのは本人。
     audioPausedByBreakRef.current = false;
     try {
-      if (audioEngine.getSnapshot().playing) audioEngine.stop();
+      if (audioEngine.getSnapshot().playing) audioEngine.stop('pomodoro');
     } catch (e) { /* noop */ }
     onToast?.('⏰ タイマーが終了しました。休憩です（音楽・音声学習を止めました）');
   }, [onToast, durationSec]);
@@ -325,7 +325,7 @@ export default function Pomodoro({ store, onToast }) {
       const wasPlaying = audioEngine.getSnapshot().playing;
       if (wasPlaying) {
         audioPausedByBreakRef.current = true;
-        audioEngine.stop();
+        audioEngine.stop('pomodoro');
       }
       onToast?.(`☕ 休憩${ord.n}/${ord.total}（${phase.min}分）に入りました。音楽・音声学習を一時停止しました`);
     } else {

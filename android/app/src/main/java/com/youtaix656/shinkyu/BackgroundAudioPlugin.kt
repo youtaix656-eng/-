@@ -133,6 +133,9 @@ class BackgroundAudioPlugin : Plugin() {
         intent.putExtra(BackgroundAudioService.EXTRA_TITLE, title)
         intent.putExtra(BackgroundAudioService.EXTRA_BODY, body)
         call.getBoolean("playing")?.let { intent.putExtra(BackgroundAudioService.EXTRA_PLAYING, it) }
+        // 頼んだ時点で印を付ける（サービスが実際に動き出すのは少しあと。▶を押してすぐ画面を消すと、
+        // その間に画面の裏の処理が止められていた。MainActivity.onPause が見る）
+        BackgroundAudioService.requested = true
         try {
             if (BackgroundAudioService.running) context.startService(intent)
             else ContextCompat.startForegroundService(context, intent)
@@ -140,8 +143,20 @@ class BackgroundAudioPlugin : Plugin() {
         } catch (e: Exception) {
             // Android 12 以上は、裏に回っている間にフォアグラウンドサービスを新しく始められない
             // （例外で落とさず、知らせるだけにする）
+            BackgroundAudioService.requested = false
             call.reject("裏に回っている間は再生の表示を始められませんでした")
         }
+    }
+
+    // 読み上げの画面（JS）が動いている合図。しばらく来ないと、サービスが通知で知らせる
+    @PluginMethod
+    fun ping(call: PluginCall) {
+        if (BackgroundAudioService.running) {
+            val intent = Intent(context, BackgroundAudioService::class.java)
+            intent.action = BackgroundAudioService.ACTION_PING
+            try { context.startService(intent) } catch (e: Exception) { }
+        }
+        call.resolve()
     }
 
     @PluginMethod
@@ -291,6 +306,7 @@ class BackgroundAudioPlugin : Plugin() {
 
     @PluginMethod
     fun stop(call: PluginCall) {
+        BackgroundAudioService.requested = false
         val intent = Intent(context, BackgroundAudioService::class.java)
         intent.action = BackgroundAudioService.ACTION_STOP
         // 動いていないサービスを止めるために起こさない（裏で起こすと Android 12 以上は例外になる）

@@ -2622,7 +2622,7 @@ export default function AudioMode({
 
   // 「間違えた問題」から音声で復習：復習セットに切り替える（「今日のおすすめ」バナーからも使う）
   const startReviewSource = () => {
-    engine.stop();
+    engine.stop('switch');
     setFilterSubject('');
     setFilterGenre('');
     setFilterKeyword('');
@@ -2863,7 +2863,7 @@ export default function AudioMode({
     setConfirmAudioReset(false);
   };
   // プラン構造を変える操作は停止（署名が変わればエンジンが先頭から読み直す）
-  const rebuildStop = () => engine.stop();
+  const rebuildStop = () => engine.stop('switch');
 
   // 再生スタイル（聞くだけ／自分で答える）の切り替え。聞いている位置は保つ（署名に入れていない）。
   // 今読んでいる問題は前の読み方のまま進むので、次の問題から切り替わることを伝える。
@@ -2892,9 +2892,11 @@ export default function AudioMode({
     const isItem = (d) => d && !['progress', 'intro', 'passNote'].includes(d.kind);
     const qTotal = displays.filter(isItem).length;
     const qDone = displays.slice(0, index).filter(isItem).length;
+    // 「60問で止めない」を選んだ人は止めない（画面を消して聞いていると、休憩の案内が見えず止まったように感じる）
+    if (settings.audioBreakEvery60 === false) return;
     if (qTotal > BREAK_EVERY && qDone > 0 && qDone % BREAK_EVERY === 0 && breakNotifiedRef.current !== index) {
       breakNotifiedRef.current = index;
-      engine.stop();
+      engine.stop('break60');
       setBreakReason('count');
       setBreakPending(true);
     }
@@ -2923,14 +2925,14 @@ export default function AudioMode({
       const elapsed = playingAccumRef.current + (playingSinceRef.current ? Date.now() - playingSinceRef.current : 0);
       if (timeBreakOn && elapsed - timeBreakNotifiedAtRef.current >= 5 * 60 * 1000) {
         timeBreakNotifiedAtRef.current = elapsed;
-        engine.stop();
+        engine.stop('break5');
         setBreakReason('time');
         setBreakPending(true);
         return;
       }
       if (earRestOn && !earRestNotifiedRef.current && elapsed >= 30 * 60 * 1000) {
         earRestNotifiedRef.current = true;
-        engine.stop();
+        engine.stop('ear');
         setBreakReason('ear');
         setBreakPending(true);
       }
@@ -2939,6 +2941,19 @@ export default function AudioMode({
   }, [playing, breakPending, timeBreakOn, earRestOn]);
   // #43：次のセットまでの小休止を選べる（続ける／1分／5分／ここで終了する）。
   // delayMinが無ければ即座に続け、あればその分だけ待ってから自動で再生を再開する。
+  // 休憩で止めた時は声でも知らせる。以前は画面の案内だけで、画面を消して聞いていると
+  // 「途中で止まった」としか分からなかった。
+  const breakSpokenRef = useRef(false);
+  useEffect(() => {
+    if (!breakPending) { breakSpokenRef.current = false; return; }
+    if (breakSpokenRef.current) return;
+    breakSpokenRef.current = true;
+    const head = breakReason === 'time' ? '5分たちました。'
+      : breakReason === 'ear' ? '30分聞きました。耳を休めましょう。'
+        : `${BREAK_EVERY}問聞きました。`;
+    speak(`${head}ここでひと休みします。続けるときは、再生を押してください。`, { rate, voice: selectedVoice() }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [breakPending]);
   const resumeFromBreak = (delayMin) => {
     setBreakPending(false);
     if (breakTimerRef.current) { clearTimeout(breakTimerRef.current); breakTimerRef.current = null; }
@@ -3025,7 +3040,7 @@ export default function AudioMode({
         if (cmd.type === 'grade') gradeCurrent(cmd.kind);
         else if (cmd.type === 'nav' && cmd.kind === 'next') skip(1);
         else if (cmd.type === 'nav' && cmd.kind === 'prev') skip(-1);
-        else if (cmd.type === 'nav' && cmd.kind === 'stop') engine.stop();
+        else if (cmd.type === 'nav' && cmd.kind === 'stop') engine.stop('voice');
         else if (cmd.type === 'nav' && cmd.kind === 'allDone') gradeRestAsMaru();
         // 盲目の受験生からの改善提案#9：声で詳細設定アコーディオンを開く。
         else if (cmd.type === 'nav' && cmd.kind === 'openSettings') { setDetailSettingsOpen(true); onToast?.('🔧 詳細設定を開きました'); }
@@ -3741,7 +3756,7 @@ export default function AudioMode({
     setPillCourse(null);
     setLoop(pillLoopBeforeRef.current);
     if (finished) {
-      engine.stop();
+      engine.stop('course');
       try { bellRing(85); } catch (e) { /* noop */ }
       onToast?.('🔔 2時間コースが終わりました。おつかれさまでした');
     }
@@ -3758,7 +3773,7 @@ export default function AudioMode({
     pillCourseRef.current = nc;
     setPillCourse(nc);
     if (type === 'break') {
-      engine.stop();
+      engine.stop('course');
       onToast?.(`☕ 休憩 ${ord.n}/${ord.total}（5分・無音）。終わったら続きから再生します`);
     } else {
       onToast?.(`📖 勉強 ${ord.n}/${ord.total}。続きから再生します`);
@@ -4425,6 +4440,7 @@ export default function AudioMode({
           🕘 再生履歴・💾保存した所を開く
         </button>
       )}
+      <StopLogCard />
 
       {streak > 0 && (
         <div className={`streak-card${studiedToday ? ' lit' : ''}`} style={{ marginBottom: 12 }}>
@@ -5594,6 +5610,16 @@ export default function AudioMode({
                   <button className="btn ghost sm" onClick={() => resumeFromBreak(5)}>5分後に自動再開</button>
                   <button className="btn ghost sm" onClick={() => setBreakPending(false)}>🏁 ここで終了する（あとで続きから）</button>
                 </div>
+                {breakReason === 'count' && (
+                  <label className="hint" style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}>
+                    <input
+                      type="checkbox"
+                      checked={settings.audioBreakEvery60 === false}
+                      onChange={(e) => updateSettings({ audioBreakEvery60: !e.target.checked })}
+                    />
+                    次から{BREAK_EVERY}問の区切りで止めない（最後まで続けて流す）
+                  </label>
+                )}
               </div>
             )}
             {index > 0 && (
@@ -7134,6 +7160,45 @@ function PillCourseStatus({ course, playing, onStop }) {
       </ol>
       <button type="button" className="btn ghost sm" onClick={onStop}>コースをやめる</button>
     </div>
+  );
+}
+
+// 「途中で止まる」の原因を見るための、止まった記録（audioEngine.js の recordStop）。
+// 画面を消して聞いていると、なぜ止まったかが分からないので、理由・時刻・何問目か・画面が消えていたかを出す。
+function StopLogCard() {
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState([]);
+  useEffect(() => { if (open) setList(engine.loadStopLog()); }, [open]);
+  const fmt = (t) => {
+    const d = new Date(t);
+    const p2 = (n) => String(n).padStart(2, '0');
+    return `${d.getMonth() + 1}/${d.getDate()} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  };
+  return (
+    <details className="card" style={{ marginBottom: 10, padding: '8px 12px' }} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary style={{ cursor: 'pointer', fontSize: 13 }}>🔎 止まった記録（なぜ止まったか）</summary>
+      {open && (
+        <div style={{ marginTop: 8 }}>
+          {list.length === 0 ? (
+            <p className="hint">まだ記録はありません。再生中に止まると、ここに理由が残ります。</p>
+          ) : (
+            <>
+              <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: 13 }}>
+                {list.map((x, i) => (
+                  <li key={i} style={{ padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
+                    {fmt(x.at)}　{x.pos}問目　{engine.STOP_REASON_LABELS[x.reason] || x.reason}{x.hidden ? '（画面が消えていた）' : ''}
+                  </li>
+                ))}
+              </ul>
+              <p className="hint" style={{ marginTop: 6 }}>
+                「そのほか」「進まなくなったので読み直した」が多い時は、その時刻と何問目かを教えてもらえると原因をしぼれます。
+              </p>
+              <button type="button" className="btn ghost sm" onClick={() => { engine.clearStopLog(); setList([]); }}>記録を消す</button>
+            </>
+          )}
+        </div>
+      )}
+    </details>
   );
 }
 

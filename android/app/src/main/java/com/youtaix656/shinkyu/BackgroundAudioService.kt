@@ -17,7 +17,9 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -53,6 +55,34 @@ class BackgroundAudioService : Service() {
     // 電話などで一時的に音の出口を取られて止めた時だけ、戻った時に続きを再生する
     private var pausedByFocus = false
     private var noisyReceiver: BroadcastReceiver? = null
+
+    // 読み上げの画面（JS）からの合図（ping・update・start）が最後に来た時刻。再生中なのに長く来ない時は、
+    // 画面の裏の処理が端末に止められて読み上げが止まっている。黙って「再生中」と出し続けず、通知で知らせる。
+    private var lastTitle = "鍼灸国試対策"
+    private var lastBody = ""
+    private var lastPing = 0L
+    private var stale = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val STALE_MS = 3 * 60 * 1000L
+    private val staleCheck = object : Runnable {
+        override fun run() {
+            if (!running) return
+            if (playing && !stale && System.currentTimeMillis() - lastPing > STALE_MS) {
+                stale = true
+                showNotification(lastTitle, "⚠️ 読み上げが止まっているかもしれません。押して開き、▶で続きから再生してください")
+            }
+            handler.postDelayed(this, 60 * 1000L)
+        }
+    }
+
+    private fun showNotification(title: String, body: String) {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(NOTIF_ID, buildNotification(title, body))
+        } catch (e: Exception) {
+            // noop
+        }
+    }
 
     // JS 側（audioEngine.js の initNativeControl）へ、通知のボタンと同じ道で操作を伝える
     // reason：なぜ止めたか（電話・イヤホンが外れた等）。画面で知らせる（黙って止まったように見せない）
@@ -212,8 +242,18 @@ class BackgroundAudioService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        val title = intent?.getStringExtra(EXTRA_TITLE) ?: "鍼灸国試対策"
-        val body = intent?.getStringExtra(EXTRA_BODY) ?: ""
+        // 合図だけ：通知は作り直さない（止まっている知らせを出していたら元に戻す）
+        if (action == ACTION_PING && running) {
+            lastPing = System.currentTimeMillis()
+            if (stale) { stale = false; showNotification(lastTitle, lastBody) }
+            return START_STICKY
+        }
+        val title = intent?.getStringExtra(EXTRA_TITLE) ?: lastTitle
+        val body = intent?.getStringExtra(EXTRA_BODY) ?: lastBody
+        lastTitle = title
+        lastBody = body
+        lastPing = System.currentTimeMillis()
+        stale = false
         if (intent?.hasExtra(EXTRA_PLAYING) == true) {
             playing = intent.getBooleanExtra(EXTRA_PLAYING, true)
         } else if (action == ACTION_START) {
@@ -235,6 +275,9 @@ class BackgroundAudioService : Service() {
         when (action) {
             ACTION_START -> {
                 running = true
+                requested = false
+                handler.removeCallbacks(staleCheck)
+                handler.postDelayed(staleCheck, 60 * 1000L)
                 acquireWakeLock()
                 // ポモドーロだけが使う時（playing=false）は音の出口を取らない
                 // （取ると、本人がほかのアプリで流している音楽が止まる）
@@ -244,6 +287,8 @@ class BackgroundAudioService : Service() {
             }
             ACTION_STOP -> {
                 running = false
+                requested = false
+                handler.removeCallbacks(staleCheck)
                 releaseWakeLock()
                 abandonFocus()
                 unregisterNoisy()
@@ -267,6 +312,8 @@ class BackgroundAudioService : Service() {
     // 「再生中」の通知と押しても何も起きないボタンを残さず、サービスも止める。
     override fun onTaskRemoved(rootIntent: Intent?) {
         running = false
+        requested = false
+        handler.removeCallbacks(staleCheck)
         releaseWakeLock()
         abandonFocus()
         unregisterNoisy()
@@ -278,6 +325,8 @@ class BackgroundAudioService : Service() {
 
     override fun onDestroy() {
         running = false
+        requested = false
+        handler.removeCallbacks(staleCheck)
         releaseWakeLock()
         abandonFocus()
         unregisterNoisy()
@@ -365,12 +414,17 @@ class BackgroundAudioService : Service() {
         @Volatile
         @JvmStatic
         var running = false
+        // 始めるよう頼んだが、まだ動き出していない（BackgroundAudioPlugin が付ける）
+        @Volatile
+        @JvmStatic
+        var requested = false
         const val CHANNEL_ID = "shinkyu_background_audio"
         const val NOTIF_ID = 4201
         const val ACTION_START = "com.youtaix656.shinkyu.action.START"
         const val ACTION_UPDATE = "com.youtaix656.shinkyu.action.UPDATE"
         const val ACTION_STOP = "com.youtaix656.shinkyu.action.STOP"
         const val ACTION_CONTROL = "com.youtaix656.shinkyu.action.CONTROL"
+        const val ACTION_PING = "com.youtaix656.shinkyu.action.PING"
         const val EXTRA_TITLE = "title"
         const val EXTRA_BODY = "body"
         const val EXTRA_PLAYING = "playing"

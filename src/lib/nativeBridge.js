@@ -97,6 +97,13 @@ export function nativeAudioUpdate({ title, body, playing } = {}) {
   }
 }
 
+// 読み上げの画面（JS）が動いている合図（来ないとサービスが「止まっているかも」と通知で知らせる）
+export function nativeAudioPing() {
+  const p = plugin();
+  if (!p || typeof p.ping !== 'function' || !keepOwners.has('audio')) return;
+  try { p.ping({}); } catch (e) { /* noop */ }
+}
+
 export function nativeAudioStop() {
   const p = plugin();
   if (!p) return;

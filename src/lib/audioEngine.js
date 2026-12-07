@@ -10,7 +10,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { speak, cancelSpeech, wait, speakCloned, cancelClonedSpeech, nativeTts } from './speech.js';
-import { nativeAudioStart, nativeAudioUpdate, nativeAudioStop, onNativeAudioControl, isNativeApp, nativeKeepAwake } from './nativeBridge.js';
+import { nativeAudioStart, nativeAudioUpdate, nativeAudioStop, nativeAudioPing, onNativeAudioControl, isNativeApp, nativeKeepAwake } from './nativeBridge.js';
 import { setAudioPlaying } from './runtimeFlags.js';
 import { beep } from './sound.js';
 
@@ -138,7 +138,7 @@ function initNativeControl() {
     if (action === 'playPause') toggle();
     // 電話がかかってきた・イヤホンが外れた・イヤホンのボタン（BackgroundAudioService.kt）。
     // なぜ止めたかを画面で知らせる（黙って止まったように見せない。MiniPlayer.jsx が出す）
-    else if (action === 'pause') { if (state.playing) { stop(); if (reason) noteStop(reason); } }
+    else if (action === 'pause') { if (state.playing) { stop(reason || 'button'); if (reason) noteStop(reason); } }
     else if (action === 'play') { if (!state.playing) { play(); if (reason === 'call') noteStop('callEnd'); } }
     else if (action === 'next') skip(1);
     else if (action === 'prev') skip(-1);
@@ -228,7 +228,7 @@ export function load(newPlan, { sig = null, startIndex = 0 } = {}) {
     if (Array.isArray(newPlan) && newPlan.length === plan.length && newPlan.every((it, i) => itemKey(it) === itemKey(plan[i]))) plan = newPlan;
     return;
   }
-  stop();
+  stop(running ? 'reload' : undefined);
   plan = newPlan || [];
   requeued = new Set();
   const i = plan.length ? Math.min(Math.max(0, startIndex), plan.length - 1) : 0;
@@ -250,6 +250,13 @@ async function playOne(item, signal) {
   const steps = item?.steps || [];
   for (const step of steps) {
     if (signal.aborted) return;
+    {
+      const r = Math.max(0.3, Number(step.rate ?? settings.rate) || 1);
+      const sayMs = step.say ? (String(step.say).length * 300) / r + 15000 : 0;
+      const g = typeof step.waitGap === 'number' ? step.waitGap : (step.waitGap ? settings.gapSeconds : 0);
+      const waitMs = (step.wait || 0) + g * 1000 + (step.waitNextGap ? settings.nextGapSeconds * 1000 : 0) + (step.tone ? 450 : 0);
+      markStep(step.waitManual ? 0 : sayMs + waitMs + 5000);
+    }
     // pass：2回続けて読む時の何回目か（1回目は省略＝1）。画面と声の聞き取りが、どちらの回かで動きを変える
     if (step.phase) emit({ phase: step.phase, pass: step.pass || 1 });
     let spokeFailed = false;
@@ -276,7 +283,7 @@ async function playOne(item, signal) {
         if (e?.name === 'AbortError') throw e;
         // 端末の読み上げそのものが使えない時は、全部の問題を無音で飛ばして「聞き終えた」にしない
         if (e?.name === 'TtsUnavailable') {
-          stop();
+          stop('unavailable');
           endNativeService();
           emit({ ttsUnavailable: true });
           throw new DOMException('aborted', 'AbortError');
@@ -285,7 +292,7 @@ async function playOne(item, signal) {
         speakFailStreak += 1;
         if (speakFailStreak >= FAIL_STOP_AFTER) {
           speakFailStreak = 0;
-          stop();
+          stop('failing');
           noteStop('failing');
           throw new DOMException('aborted', 'AbortError');
         }
@@ -316,6 +323,7 @@ async function playOne(item, signal) {
       // 待っている間だけ waitingManual を立てる（声で解答の聞き取り・「解答を見る」ボタンは、
       // 実際にここで待ち始めてから動かす。以前は「答えは？思い出してみよう」を読んでいる最中から
       // 聞き取りを始め、ここへ来る前に結果が出ると解除が空振りして止まったままになり得た）
+      markStep(0);
       emit({ waitingManual: true });
       await new Promise((resolve) => {
         const done = () => { manualResolve = null; resolve(); };
@@ -327,6 +335,57 @@ async function playOne(item, signal) {
     // 解答・解説を読み終えてから次の問題へ移るまでの間（規定の時間で自動的に次へ進む）。
     if (step.waitNextGap) await wait(scaledMs(settings.nextGapSeconds * 1000), signal);
   }
+}
+
+// ---- 止まった記録（なぜ止まったかを端末に残し、音声学習の画面で見られるようにする） ----
+// 「途中で止まる」の原因が人には見えない（画面を消して聞いている）ので、理由・時刻・位置・
+// 画面が消えていたかを残す。localStorage の shinkyu: キーなのでバックアップにも入る。
+export const STOP_LOG_KEY = 'shinkyu:audioStopLog';
+const STOP_LOG_MAX = 30;
+export const STOP_REASON_LABELS = {
+  user: '自分で止めた',
+  button: 'イヤホン・ロック画面・通知のボタン',
+  call: '電話',
+  noisy: 'イヤホンが外れた',
+  failing: '読み上げが続けて失敗した',
+  sleep: 'スリープタイマー',
+  break60: '60問の区切りの休憩',
+  break5: '5分ごとの休憩',
+  ear: '30分で耳を休める',
+  course: '2時間コースの休憩・終わり',
+  reload: '聞いている条件が変わって読み直した',
+  switch: '別の読み方へ切り替えた',
+  voice: '声の「止めて」',
+  stall: '進まなくなったので読み直した',
+  pomodoro: 'ポモドーロの休憩',
+  unavailable: '端末の読み上げが使えない',
+  background: '裏に回って読み上げが止められた',
+  other: 'そのほか',
+};
+export function loadStopLog() {
+  try {
+    const v = JSON.parse(localStorage.getItem(STOP_LOG_KEY) || '[]');
+    return Array.isArray(v) ? v : [];
+  } catch (e) {
+    return [];
+  }
+}
+export function clearStopLog() {
+  try { localStorage.removeItem(STOP_LOG_KEY); } catch (e) { /* noop */ }
+  emit({ stopLogSeq: (state.stopLogSeq || 0) + 1 });
+}
+function recordStop(reason) {
+  try {
+    const d = state.display;
+    const entry = {
+      at: Date.now(),
+      reason: STOP_REASON_LABELS[reason] ? reason : 'other',
+      pos: `${(d && d.qNo) || state.index + 1}`,
+      hidden: typeof document !== 'undefined' && !!document.hidden,
+    };
+    const list = [entry, ...loadStopLog()].slice(0, STOP_LOG_MAX);
+    localStorage.setItem(STOP_LOG_KEY, JSON.stringify(list));
+  } catch (e) { /* noop */ }
 }
 
 let completedSeq = 0;
@@ -363,6 +422,36 @@ export function requeue(qid, ahead = 3) {
   return true;
 }
 
+// ---- 合図と見張り ----
+// 合図：再生中は1分ごとにアプリ版のサービスへ「動いている」と伝える（来ないと通知で知らせる）。
+// 見張り：1つの手順が、読み終わるはずの時間を大きく過ぎても進まない時は、その問題から読み直す
+// （端末の読み上げ・無音の待ちが知らせを返さないまま固まった時に、止まったままにしない）。
+let heartbeat = null;
+let stepStartedAt = 0;
+let stepExpectMs = 0; // 0＝見張らない（自分で答えるのを待っている間など）
+function clearHeartbeat() {
+  if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
+}
+function startHeartbeat() {
+  clearHeartbeat();
+  nativeAudioPing();
+  heartbeat = setInterval(() => {
+    if (!running) return clearHeartbeat();
+    nativeAudioPing();
+    // ブラウザ版で裏に回っている間は、ブラウザが読み上げを止めているだけなので読み直さない
+    const browserHidden = !nativeTts() && typeof document !== 'undefined' && document.hidden;
+    if (!browserHidden && stepExpectMs > 0 && Date.now() - stepStartedAt > stepExpectMs + 45000) {
+      stepExpectMs = 0;
+      recordStop('stall');
+      restartAfterJump(true, state.index);
+    }
+  }, 15000);
+}
+function markStep(expectMs) {
+  stepStartedAt = Date.now();
+  stepExpectMs = expectMs;
+}
+
 async function runFrom(start) {
   const controller = new AbortController();
   abort = controller;
@@ -370,6 +459,7 @@ async function runFrom(start) {
   running = true;
   armSleep();
   startKeepAlive(); // 再開時（スキップ等）も無音キープアライブ＆通知を維持
+  startHeartbeat();
   emit({ playing: true });
   try {
     let i = start;
@@ -432,7 +522,10 @@ export function clearBackgroundStopped() {
   emit({ backgroundStopped: false });
 }
 
-export function stop() {
+// reason：なぜ止めたか（STOP_REASON_LABELS）。再生中だった時だけ「止まった記録」に残す
+export function stop(reason) {
+  if (reason && running) recordStop(reason);
+  clearHeartbeat();
   releaseWakeLock();
   clearSleep();
   clearResumeTimer();
@@ -453,7 +546,7 @@ export function close() {
 }
 
 export function toggle() {
-  if (state.playing) stop();
+  if (state.playing) stop('user');
   else play();
 }
 
@@ -515,7 +608,12 @@ function armSleep() {
   if (!sleepDeadline || !running) return;
   const left = sleepDeadline - Date.now();
   if (left <= 0) { sleepDeadline = 0; return; }
-  sleepTimer = setTimeout(() => { sleepDeadline = 0; stop(); }, left);
+  sleepTimer = setTimeout(() => {
+    sleepDeadline = 0;
+    stop('sleep');
+    // 画面を消して聞いている時に、黙って止まったように聞こえないよう一言知らせる
+    speak('スリープタイマーで止めました。', { rate: settings.rate, pitch: settings.pitch, volume: settings.volume, voice: settings.voice }).catch(() => {});
+  }, left);
 }
 
 function clearSleep() {

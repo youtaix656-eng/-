@@ -78,7 +78,7 @@ public class MainActivity extends BridgeActivity {
         super.onPause();
         // 音声学習の再生中（フォアグラウンドサービスが動いている間）は、裏に回っても
         // WebView の JS を止めない（止まると次の問題へ進めない）。
-        if (BackgroundAudioService.getRunning()) {
+        if (BackgroundAudioService.getRunning() || BackgroundAudioService.getRequested()) {
             try {
                 WebView wv = getBridge().getWebView();
                 wv.onResume();
