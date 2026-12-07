@@ -56,7 +56,7 @@ import { LEECH_THRESHOLD } from '../lib/srs.js';
 import BreakTimer from './BreakTimer.jsx';
 import ManagerReview from './ManagerReview.jsx';
 import { SEIRI_BOOK_TITLE, SEIRI_BOOK_ADDED, SEIRI_BOOK_SESSION_KIND, seiriBookQuestions, mergeBookEntry } from '../lib/seiriBook.js';
-import { recordAudioHistory, resolveJumpIndex, historyKeyOf, reviewResumePlan, loadAudioHistory, setCurrentAudioContext } from '../lib/audioPlayHistory.js';
+import { recordAudioHistory, resolveJumpIndex, historyKeyOf, reviewResumePlan, loadAudioHistory, setCurrentAudioContext, openAudioHistoryPanel } from '../lib/audioPlayHistory.js';
 import { clearAudioProgressSync, loadAudioProgressSync, saveAudioProgressSync, idsSignature, newerProgress } from '../lib/audioProgressSync.js';
 import { resolveBufferUsage, bufferUsageLabel, planStudySession, DEFAULT_BASE_RATIO, estimatedAnswerSeconds } from '../lib/bufferSession.js';
 import BufferPlanCard from './BufferPlanCard.jsx';
@@ -752,7 +752,12 @@ export default function AudioMode({
   }, [resumeFilters]);
   // 誤答・△✕の履歴（kind:'review'）を開き直す：聞いていた並びのうち、まだ聞いていない問題だけを流す。
   // 再生履歴・前回の続きからダイアログ・閉じて開き直した時の自動復元の3か所から使う（単一の正）。
-  function applyReviewEntry(entry, autoPlayIt) {
+  function applyReviewEntry(entryIn, autoPlayIt) {
+      // 問題集（黄色い丸）の束は、再生履歴・前回の続きから開いた時も、あとから足された問題を後ろへ足す
+      // （以前は黄色い丸から開いた時だけで、履歴から開くと足された問題が入らなかった）
+      const entry = entryIn && entryIn.sessionKind === SEIRI_BOOK_SESSION_KIND && seiriBookList.length
+        ? mergeBookEntry(entryIn, seiriBookList.map((q) => String(q.id)))
+        : entryIn;
       // 誤答・△✕の再生履歴から来た時：聞いていた問題の並びそのものを、まだ聞いていない問題だけ流す。
       // 並びは元のまま全部、続きの位置から始める（以前は未聴だけに組み直していて、番号も総数も変わった）
       const { ids: playIds, start: startAt } = reviewResumePlan(entry);
@@ -4413,6 +4418,11 @@ export default function AudioMode({
       {builtPlan.length > 0 && (
         <button type="button" className="btn ghost sm block" style={{ marginBottom: 10 }} onClick={() => scrollToEl(playerRef.current)}>
           🎧 再生ボタン（プレーヤー）へ移る
+        </button>
+      )}
+      {loadAudioHistory().length > 0 && (
+        <button type="button" className="btn ghost sm block" style={{ marginBottom: 10 }} onClick={openAudioHistoryPanel}>
+          🕘 再生履歴・💾保存した所を開く
         </button>
       )}
 

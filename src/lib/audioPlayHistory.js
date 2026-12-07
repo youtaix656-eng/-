@@ -188,6 +188,12 @@ export function historyTimeText(at) {
 
 // ---- 端末への読み書き（失敗しても落とさない） ----
 const listeners = new Set();
+export const AUDIO_HISTORY_SAVE_FAILED = 'shinkyu-audio-history-save-failed';
+// 音声学習の画面から下部バーの再生履歴を開く合図（✕で閉じたあとも、ここから履歴へ戻れるように）
+export const OPEN_AUDIO_HISTORY = 'shinkyu-open-audio-history';
+export function openAudioHistoryPanel() {
+  try { window.dispatchEvent(new CustomEvent(OPEN_AUDIO_HISTORY)); } catch { /* noop */ }
+}
 // 読み直しの結果を、保存されている文字が同じあいだは使い回す（2026-12-06）。問題集の束は1件で数万字あり、
 // 1問ごと・黄色い丸の数の表示のたびに全部を読み直していた。呼んだ側が書き換えても困らないよう写しを返す。
 let cacheRaw = null;
@@ -208,7 +214,11 @@ function saveAudioHistory(list) {
   try {
     localStorage.setItem(AUDIO_HISTORY_KEY, raw);
     cacheRaw = raw; cacheList = list.map((e) => ({ ...e }));
-  } catch { /* 保存できなくても再生は続ける */ }
+  } catch {
+    // 保存できなくても再生は続ける。ただし黙らない（以前は画面には残って見えるのに、開き直すと消えていた。
+    // 端末の保存の空きが足りない時など）。下部バーが知らせる。
+    try { window.dispatchEvent(new CustomEvent(AUDIO_HISTORY_SAVE_FAILED)); } catch { /* noop */ }
+  }
   mirrorToNative(AUDIO_HISTORY_KEY, raw); // アプリ版：急に閉じても残るよう端末にも書く
   listeners.forEach((fn) => { try { fn(list); } catch { /* noop */ } });
 }

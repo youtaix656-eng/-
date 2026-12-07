@@ -5,6 +5,7 @@ import {
   loadAudioHistory, subscribeAudioHistory, deleteAudioHistory, clearAutoHistory,
   historyTitle, positionText, historyTimeText, saveCurrentAsPinned, currentReviewTitle, AUDIO_PINNED_MAX,
   pinHistoryEntry, currentHistoryKey, heardCount, PROTECTED_HISTORY_KEYS,
+  AUDIO_HISTORY_SAVE_FAILED, OPEN_AUDIO_HISTORY,
 } from '../lib/audioPlayHistory.js';
 
 // どの画面からでも表示される音声ミニプレーヤー。
@@ -32,6 +33,24 @@ export default function MiniPlayer({ hidden, onOpen, onJump, lifted }) {
       : 'この読み上げ方は保存できません（連結学習モード・キーワード単位の読み上げ）');
   const saveHere = () => showNote(noteForPin(saveCurrentAsPinned()));
   useEffect(() => subscribeAudioHistory(setHistory), []);
+  // ✕で閉じたあとでも、音声学習の画面の「🕘 再生履歴を開く」から戻れるように
+  useEffect(() => {
+    const onOpen = () => { setDismissed(false); setOpen(true); };
+    window.addEventListener(OPEN_AUDIO_HISTORY, onOpen);
+    return () => window.removeEventListener(OPEN_AUDIO_HISTORY, onOpen);
+  }, []);
+  // 履歴を端末に書けなかった時に黙らない（1分に1回まで）
+  const failNoteAtRef = useRef(0);
+  useEffect(() => {
+    const onFail = () => {
+      if (Date.now() - failNoteAtRef.current < 60000) return;
+      failNoteAtRef.current = Date.now();
+      showNote('⚠️ 再生履歴を端末に保存できませんでした（保存の空きが足りない可能性があります）。💾の要らないものを消すと直ることがあります');
+    };
+    window.addEventListener(AUDIO_HISTORY_SAVE_FAILED, onFail);
+    return () => window.removeEventListener(AUDIO_HISTORY_SAVE_FAILED, onFail);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // 履歴の一覧は Esc でも閉じる
   useEffect(() => {
     if (!open) return undefined;
