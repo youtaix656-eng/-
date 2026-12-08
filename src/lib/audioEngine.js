@@ -362,6 +362,7 @@ export const STOP_REASON_LABELS = {
   background: '裏に回って読み上げが止められた',
   end: '最後まで聞き終えた',
   ttsReset: '読み上げが固まったので作り直して続けた（止まってはいない）',
+  next: '60問を聞き終えて、次の60問へ続けた（止まってはいない）',
   other: 'そのほか',
 };
 export function loadStopLog() {
@@ -387,6 +388,23 @@ function recordStop(reason) {
     };
     const list = [entry, ...loadStopLog()].slice(0, STOP_LOG_MAX);
     localStorage.setItem(STOP_LOG_KEY, JSON.stringify(list));
+  } catch (e) { /* noop */ }
+}
+
+// 「まず60問」を聞き終えて次の60問へ続けた時（2026-12-08・900問の確認）。直前の「最後まで聞き終えた」を
+// 「続けた」に置き換え、続けて並ぶ分は1行にまとめる（以前は900問で15行の「聞き終えた」が並び、
+// 30件の記録から本当に止まった理由を押し出していた）。
+export function markStopAsContinued() {
+  try {
+    const list = loadStopLog();
+    if (!list.length || list[0].reason !== 'end') return;
+    const head = { ...list[0], reason: 'next', count: 1 };
+    const rest = list.slice(1);
+    if (rest[0] && rest[0].reason === 'next') {
+      head.count = (Number(rest[0].count) || 1) + 1;
+      rest.shift();
+    }
+    localStorage.setItem(STOP_LOG_KEY, JSON.stringify([head, ...rest]));
   } catch (e) { /* noop */ }
 }
 

@@ -504,14 +504,17 @@ export default function AudioMode({
   // 「もう一度（同じ件数で別の問題を）」で、対象プールの何件目から切り出すか（周回オフセット）。
   // アプリを閉じて開き直した後も続きの束から始められるよう覚えておく（新規#10）。
   const [reviewOffset, setReviewOffset] = useState(() => settings.lastAudioReviewOffset ?? 0);
+  const reviewOffsetRef = useRef(reviewOffset);
+  reviewOffsetRef.current = reviewOffset;
   // reviewOffsetを変える操作は必ずこれを通して設定へ覚えておく（新規#10。setReviewOffsetを
   // 直接呼ぶとその場では動くが、閉じて開き直した時に前回の続きへ戻れなくなる）。
   const setReviewOffsetPersist = (updater) => {
-    setReviewOffset((prev) => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      updateSettings({ lastAudioReviewOffset: next });
-      return next;
-    });
+    // 設定（App側の状態）への書き込みは、更新関数の外で行う（更新関数は描画の途中で呼ばれるので、
+    // その中で App の状態を変えると「描画中に別の部品を更新した」警告になり、更新が落ちることがある）
+    const next = typeof updater === 'function' ? updater(reviewOffsetRef.current) : updater;
+    reviewOffsetRef.current = next;
+    setReviewOffset(next);
+    updateSettings({ lastAudioReviewOffset: next });
   };
   // 「まだ解いていない問題だけ」（検索フィルタ側に件数チップを使い回す）
   const [newOnly, setNewOnly] = useState(false);
@@ -973,11 +976,10 @@ export default function AudioMode({
   // 表で選択肢（四択）も読む。プレーヤーの「選択肢：読む／読まない」で切り替え、次に開いた時も覚えておく
   const [readChoices, setReadChoicesRaw] = useState(() => settings.audioReadChoices === true);
   const setReadChoices = (v) => {
-    setReadChoicesRaw((prev) => {
-      const next = typeof v === 'function' ? v(prev) : v;
-      if (next !== prev) updateSettings({ audioReadChoices: next });
-      return next;
-    });
+    const next = typeof v === 'function' ? v(readChoices) : v;
+    if (next === readChoices) return;
+    setReadChoicesRaw(next);
+    updateSettings({ audioReadChoices: next });
   };
   // 解説を声で読むか（既定は読む。読まない時は正解だけ読んで次へ。画面の解説はそのまま出す）
   const readExplanation = settings.audioReadExplanation !== false;
@@ -3214,6 +3216,7 @@ export default function AudioMode({
         cancelSpeech();
         speak(`${AUTO_FIRST_TARGET}問聞きました。続けて次の${AUTO_FIRST_TARGET}問へ進みます。`, { rate, pitch: settings.speechPitch || 1, voice: selectedVoice() }).catch(() => {});
         setReviewOffsetPersist(next);
+        engine.markStopAsContinued(); // 止まった記録の「聞き終えた」を「続けた」に（記録が埋まらないように）
         // アプリ版：束の終わりで止めた裏で動き続けるためのサービスを、次の束が始まるまでつなぐ
         // （止まったままの数秒で、画面を消している端末にアプリを凍結されないように）
         nativeKeepAliveSet('next', { title: '音声学習', body: `次の${AUTO_FIRST_TARGET}問へ進みます` });
@@ -3587,11 +3590,9 @@ export default function AudioMode({
     autoTargetRef.current = false;
     rebuildStop();
     setReviewOffsetPersist(0);
-    setReviewTarget((cur) => {
-      const next = cur === t ? null : t;
-      updateSettings({ lastAudioReviewTarget: next });
-      return next;
-    });
+    const next = reviewTarget === t ? null : t;
+    setReviewTarget(next);
+    updateSettings({ lastAudioReviewTarget: next });
   };
   // #41：通勤・隙間時間向けの「◯分だけ」ミニセッション。既存の「時間から選ぶ」チップと
   //   同じ逆算式を使い、まだ解いていない問題だけから即座に始める（検索・設定を一切経由しない）。
@@ -7216,7 +7217,7 @@ function StopLogCard() {
               <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: 13 }}>
                 {list.map((x, i) => (
                   <li key={i} style={{ padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
-                    {fmt(x.at)}　{x.pos}問目　{engine.STOP_REASON_LABELS[x.reason] || x.reason}{x.hidden ? '（画面が消えていた）' : ''}
+                    {fmt(x.at)}　{x.pos}問目　{engine.STOP_REASON_LABELS[x.reason] || x.reason}{x.count > 1 ? `（${x.count}回）` : ''}{x.hidden ? '（画面が消えていた）' : ''}
                   </li>
                 ))}
               </ul>

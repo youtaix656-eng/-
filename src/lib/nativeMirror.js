@@ -44,9 +44,18 @@ export function pickNewerRaw(local, native) {
 // 同じキーは最後の値だけを MIRROR_DELAY_MS ごとにまとめて書き、同じ値は書き直さない。
 // 裏に回る時・閉じる時はすぐ書く（急に閉じても残すという目的は変えない）。消す時は今までどおりすぐ。
 export const MIRROR_DELAY_MS = 4000;
+// 大きな値（再生履歴が長い束をいくつも抱えた時など、数十万字になる）はさらに間を空ける（2026-12-08・900問の確認）。
+// 端末の SharedPreferences は commit のたびにファイル全体を書き直すので、大きな値を4秒ごとに書くと、
+// その間ずっと読み上げの呼び出しが後ろで待たされる。位置は小さい「続きから」の控えが4秒ごとに残るので、
+// 大きい方は30秒ごとでも、裏に回る時・閉じる時にはすぐ書かれる。
+export const MIRROR_LARGE_CHARS = 60000;
+export const MIRROR_LARGE_DELAY_MS = 30000;
+export function mirrorDelayFor(raw) {
+  return String(raw ?? '').length > MIRROR_LARGE_CHARS ? MIRROR_LARGE_DELAY_MS : MIRROR_DELAY_MS;
+}
 const pending = new Map();
 const lastWritten = new Map();
-let timer = null;
+const timers = new Map();
 let listening = false;
 
 function writeNow(p, key, raw) {
@@ -57,12 +66,18 @@ function writeNow(p, key, raw) {
   } catch { /* 書けなくても再生は続ける */ }
 }
 
-export function flushNativeMirror() {
-  if (timer) { clearTimeout(timer); timer = null; }
+function flushKey(key) {
+  const t = timers.get(key);
+  if (t) { clearTimeout(t); timers.delete(key); }
+  if (!pending.has(key)) return;
+  const raw = pending.get(key);
+  pending.delete(key);
   const p = prefs();
-  if (!p) { pending.clear(); return; }
-  for (const [key, raw] of pending) writeNow(p, key, raw);
-  pending.clear();
+  if (p) writeNow(p, key, raw);
+}
+
+export function flushNativeMirror() {
+  for (const key of [...pending.keys(), ...timers.keys()]) flushKey(key);
 }
 
 function listen() {
@@ -77,12 +92,16 @@ function listen() {
 export function mirrorToNative(key, raw) {
   const p = prefs();
   if (!p) return;
-  if (raw == null) { pending.delete(key); writeNow(p, key, null); return; }
+  if (raw == null) {
+    pending.delete(key);
+    const t = timers.get(key); if (t) { clearTimeout(t); timers.delete(key); }
+    writeNow(p, key, null); return;
+  }
   const v = String(raw);
   if (lastWritten.get(key) === v && !pending.has(key)) return;
   pending.set(key, v);
   listen();
-  if (!timer) timer = setTimeout(flushNativeMirror, MIRROR_DELAY_MS);
+  if (!timers.has(key)) timers.set(key, setTimeout(() => flushKey(key), mirrorDelayFor(v)));
 }
 
 // 起動時に一度だけ：端末の控えの方が新しければ localStorage へ戻す。最大 ms だけ待つ（起動を止めない）。

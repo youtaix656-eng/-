@@ -17,3 +17,9 @@ test('pickNewerRaw：端末の控えの方が新しい時だけ戻す・片方�
   assert.equal(pickNewerRaw(a, null), a);
   assert.equal(pickNewerRaw(null, null), null);
 });
+
+test('mirrorDelayFor：大きな値は30秒ごと・小さな値は4秒ごと', async () => {
+  const { mirrorDelayFor, MIRROR_DELAY_MS, MIRROR_LARGE_DELAY_MS, MIRROR_LARGE_CHARS } = await import('../src/lib/nativeMirror.js');
+  assert.equal(mirrorDelayFor('{"at":1}'), MIRROR_DELAY_MS);
+  assert.equal(mirrorDelayFor('x'.repeat(MIRROR_LARGE_CHARS + 1)), MIRROR_LARGE_DELAY_MS);
+});
