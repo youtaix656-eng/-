@@ -25,6 +25,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NativePrefsPlugin.class);
         // 印刷（WebView では window.open／window.print が使えないため）
         registerPlugin(NativePrintPlugin.class);
+        // 音声学習の束を音声ファイル（.m4a）に書き出して、何度も聞けるようにする
+        registerPlugin(AudioTrackPlugin.class);
         super.onCreate(savedInstanceState);
 
         // 音量ボタンで「メディアの音量」（読み上げの音量）を変えられるようにする

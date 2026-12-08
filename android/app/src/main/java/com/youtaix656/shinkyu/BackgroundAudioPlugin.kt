@@ -42,6 +42,8 @@ class BackgroundAudioPlugin : Plugin() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
                 val action = intent.getStringExtra(BackgroundAudioService.EXTRA_ACTION) ?: return
+                // 作った音声ファイルを読み込んでいる間は、ボタンをそちらで受ける（読み上げの画面へは渡さない）
+                if (TrackPlayer.handleControl(action)) return
                 val data = JSObject()
                 data.put("action", action)
                 intent.getStringExtra(BackgroundAudioService.EXTRA_REASON)?.let { data.put("reason", it) }

@@ -437,6 +437,7 @@ export const STOP_REASON_LABELS = {
   end: '最後まで聞き終えた',
   ttsReset: '読み上げが固まったので作り直して続けた（止まってはいない）',
   next: '60問を聞き終えて、次の60問へ続けた（止まってはいない）',
+  track: '作った音声ファイルを再生した',
   other: 'そのほか',
 };
 export function loadStopLog() {

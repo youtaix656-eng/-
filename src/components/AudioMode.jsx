@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { isSpeechSupported, loadVoices, speak, cancelSpeech, nativeTtsProblem, openNativeTtsSettings, MIN_SPEECH_RATE, MAX_SPEECH_RATE, clampSpeechRate, browserSpeechRateCapped, speechRateCapFor } from '../lib/speech.js';
+import { isSpeechSupported, loadVoices, speak, cancelSpeech, nativeTtsProblem, openNativeTtsSettings, MIN_SPEECH_RATE, MAX_SPEECH_RATE, clampSpeechRate, browserSpeechRateCapped, speechRateCapFor, expandBatchOps } from '../lib/speech.js';
 import * as storage from '../lib/storage.js';
 import * as engine from '../lib/audioEngine.js';
 import { useAudioEngine } from '../lib/audioEngine.js';
@@ -15,6 +15,8 @@ const SpeechStyleCard = lazy(() => import('./SpeechStyleCard.jsx'));
 const RecStudyCard = lazy(() => import('./RecStudyCard.jsx'));
 const EarGuideCard = lazy(() => import('./EarGuideCard.jsx'));
 const StudyPlanGuideCard = lazy(() => import('./StudyPlanGuideCard.jsx'));
+// 束を音声ファイルにして何度も聞く（2026-12-08、アプリ版だけ）。押した時に読み込む
+const AudioTracksCard = lazy(() => import('./AudioTracksCard.jsx'));
 // 「この言葉が分からない」（2026-12-01）。押した時に読み込む
 const UnknownWordsList = lazy(() => import('./UnknownWordsCard.jsx'));
 const UnknownWordPicker = lazy(() => import('./UnknownWordsCard.jsx').then((m) => ({ default: m.UnknownWordPicker })));
@@ -502,6 +504,7 @@ export default function AudioMode({
   // （nullは「すべて」＝従来どおり対象プール全体を読み上げる）。前回選んだ件数を覚えておく
   // （settings.lastAudioReviewTarget、未指定ならnull＝従来どおり毎回「すべて」から）。
   const [reviewTarget, setReviewTarget] = useState(() => settings.lastAudioReviewTarget ?? null);
+  const [tracksOpen, setTracksOpen] = useState(false);
   // 「もう一度（同じ件数で別の問題を）」で、対象プールの何件目から切り出すか（周回オフセット）。
   // アプリを閉じて開き直した後も続きの束から始められるよう覚えておく（新規#10）。
   const [reviewOffset, setReviewOffset] = useState(() => settings.lastAudioReviewOffset ?? 0);
@@ -2465,6 +2468,33 @@ export default function AudioMode({
     });
   });
   useEffect(() => () => setCurrentAudioContext(null), []);
+  // 束を音声ファイルにする時の中身（端末の読み上げで1つのファイルに書き出す）。
+  // いま組まれている束（builtPlan）をそのまま使う＝画面で聞くのと同じ順・同じ読み方・同じ間。
+  // 「自分で答える」の待ちはファイルには置けないので、考える間（秒）に置き換える。
+  const makeTrackRequest = () => {
+    const qTotal = builtPlan.reduce((m, b) => Math.max(m, b.display?.qNo || 0), 0);
+    if (builtPlan.length === 0 || qTotal === 0) return { error: '読み上げる問題がありません' };
+    const segments = [];
+    let markers = 0;
+    builtPlan.forEach((b) => {
+      const steps = (b.steps || []).map((st) => (st && st.waitManual ? { ...st, waitManual: undefined, waitGap: st.waitGap || true } : st));
+      const no = b.display?.qNo || null;
+      if (no) { segments.push({ m: no }); markers += 1; }
+      expandBatchOps(engine.stepsToBatchOps(steps).ops).forEach((op) => {
+        if (op.silenceMs != null) { if (op.silenceMs > 0) segments.push({ s: Math.min(Math.round(op.silenceMs), 120000) }); return; }
+        const t = String(op.say || '').trim();
+        if (t) segments.push({ t, r: Number(op.rate) || 1, p: Number(op.pitch) || 1 });
+      });
+    });
+    const d = new Date();
+    const theme = source === 'review'
+      ? (reviewSessionRef.current?.title || '誤答・△✕')
+      : mode > 0
+        ? (MODES.find((m) => m.id === mode)?.title || `連結モード${mode}`)
+        : (source === 'filter' ? (filterSubject || filterKeyword || filterGenre || '検索の結果') : 'すべて');
+    const title = `${d.getMonth() + 1}月${d.getDate()}日_${theme}_${qTotal}問`;
+    return { title, segments, total: markers, questions: qTotal };
+  };
   // 誤答・△✕の束を最後まで聞き終えた
   useEffect(() => {
     if (!snap.finished || source !== 'review' || mode !== 0) return;
@@ -4476,6 +4506,21 @@ export default function AudioMode({
           🕘 再生履歴・💾保存した所を開く
         </button>
       )}
+      <div className="card" style={{ marginBottom: 12 }}>
+        <button type="button" className="btn ghost sm block" aria-expanded={tracksOpen} onClick={() => setTracksOpen((v) => !v)}>
+          ⬇️ この束を音声ファイルにして何度も聞く<span aria-hidden="true">{tracksOpen ? '▲' : '▼'}</span>
+        </button>
+        {tracksOpen && (
+          <Suspense fallback={<p className="hint">読み込み中…</p>}>
+            <AudioTracksCard
+              makeRequest={makeTrackRequest}
+              questionCount={builtPlan.reduce((m, b) => Math.max(m, b.display?.qNo || 0), 0)}
+              rate={rate}
+              onToast={onToast}
+            />
+          </Suspense>
+        )}
+      </div>
       <StopLogCard />
 
       {streak > 0 && (

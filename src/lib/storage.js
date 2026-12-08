@@ -557,6 +557,8 @@ const EXTRA_EXCLUDE = new Set([
   KEYS.voiceCloneSecret, // APIキー
   KEYS.cloudAuthPaused, KEYS.syncMeta, KEYS.migrated, KEYS.lastView, // この端末だけの状態
   'shinkyu:unlocked', 'shinkyu:pomoRun', 'shinkyu:errorLog',
+  // 作った音声ファイルの一覧（ファイルそのものは端末の中にしか無く、バックアップに入らないため）
+  'shinkyu:audioTracks',
   // 世代バックアップは exportAll 自身から作るので、入れると世代ごとに前の世代を抱えて膨らみ続ける
   'shinkyu:snapshots',
 ]);
