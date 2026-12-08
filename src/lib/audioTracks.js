@@ -51,6 +51,12 @@ export function formatMB(bytes) {
   const mb = (Number(bytes) || 0) / 1024 / 1024;
   return mb < 1 ? `${Math.max(0.1, Math.round(mb * 10) / 10)}MB` : `${Math.round(mb)}MB`;
 }
+// 作るのにかかった時間を一文で（例「作るのに3:20（読み上げ2:50・変換0:20・使い回し5/40回）」）
+export function buildSummary(b) {
+  if (!b) return '';
+  const reuse = b.units > 0 ? `・使い回し${b.cacheHits}/${b.units}回` : '';
+  return `作るのに${formatDuration(b.elapsedMs)}（読み上げ${formatDuration(b.synthMs)}・変換${formatDuration(b.encodeMs)}${reuse}）`;
+}
 export function formatDuration(ms) {
   const s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
   const h = Math.floor(s / 3600);
@@ -187,6 +193,14 @@ function acceptResult({ id, title, total }, r) {
     markers: Array.isArray(r.markers) ? r.markers : [],
     skipped: r.skipped || 0,
     positionMs: 0,
+    // 作るのにかかった時間の内訳（遅い時にどこで時間がかかっているかを見るため）
+    build: r.elapsedMs != null ? {
+      elapsedMs: r.elapsedMs || 0,
+      synthMs: r.synthMs || 0,
+      encodeMs: r.encodeMs || 0,
+      units: r.units || 0,
+      cacheHits: r.cacheHits || 0,
+    } : null,
   };
   saveTracks([track, ...loadTracks()]);
   return { ok: true, track };

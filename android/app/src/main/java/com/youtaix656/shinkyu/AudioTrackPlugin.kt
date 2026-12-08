@@ -130,67 +130,201 @@ class AudioTrackPlugin : Plugin() {
     }
 
     // ── 作る ──────────────────────────────────────────────
+    // 速くする工夫（2026-12-08）：
+    //  ① 間（無音）・問題の頭の印をはさまずに続く文は、1つにまとめて1回で読み上げに渡す（呼び出しの回数を減らす）
+    //  ② 一度作った文の音は、文・速さ・高さ・声ごとに端末に残して使い回す（同じ問題を作り直す時に速い）
+    //  ③ 読み上げ（別のスレッド）が次の文を作っている間に、こちらは前の文をAACに変換する（待ち時間を重ねる）
+    private sealed class Act {
+        class Speak(val fut: java.util.concurrent.Future<Pcm?>) : Act()
+        class Silence(val ms: Long) : Act()
+        object Mark : Act()
+    }
+
+    private fun cacheDir(): File = File(context.cacheDir, "trackpcm").apply { mkdirs() }
+
+    private fun cacheKey(voice: String, text: String, rate: Float, pitch: Float): String {
+        val md = java.security.MessageDigest.getInstance("SHA-1")
+        val b = md.digest("$voice|$rate|$pitch|$text".toByteArray(Charsets.UTF_8))
+        return b.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun readCache(f: File): Pcm? {
+        return try {
+            val bytes = f.readBytes()
+            if (bytes.size < 6) return null
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val rate = bb.int
+            val n = (bytes.size - 4) / 2
+            val out = ShortArray(n)
+            bb.asShortBuffer().get(out)
+            f.setLastModified(System.currentTimeMillis())
+            if (rate <= 0 || n == 0) null else Pcm(rate, out)
+        } catch (e: Exception) { null }
+    }
+
+    private fun writeCache(f: File, pcm: Pcm) {
+        try {
+            val bb = ByteBuffer.allocate(4 + pcm.samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+            bb.putInt(pcm.rate)
+            bb.asShortBuffer().put(pcm.samples)
+            val tmp = File(f.path + ".tmp")
+            tmp.writeBytes(bb.array())
+            tmp.renameTo(f)
+        } catch (e: Exception) { }
+    }
+
+    // 残した音が大きくなりすぎたら、長く使っていないものから消す（目安150MB）
+    private fun pruneCache() {
+        try {
+            val files = cacheDir().listFiles()?.sortedBy { it.lastModified() } ?: return
+            var total = files.sumOf { it.length() }
+            val limit = 150L * 1024 * 1024
+            for (f in files) {
+                if (total <= limit) break
+                total -= f.length()
+                f.delete()
+            }
+        } catch (e: Exception) { }
+    }
+
+    private fun joinText(a: String, b: String): String {
+        if (a.isEmpty()) return b
+        val last = a.last()
+        return if ("。．！？!?、,.".indexOf(last) >= 0) a + b else "$a。$b"
+    }
+
     private fun runBuild(j: BuildJob) {
         val dir = tracksDir()
         val tmp = File(dir, j.id + ".part")
         val out = File(dir, j.id + ".m4a")
         val wavDir = File(context.cacheDir, "track-build").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val synthExec = Executors.newSingleThreadExecutor()
         var wl: PowerManager.WakeLock? = null
         var synth: Synth? = null
         var enc: AacWriter? = null
         val markers = JSArray()
+        val acts = java.util.ArrayDeque<Act>()
         var pendingSilenceMs = 0L
         var marks = 0
         var failStreak = 0
         var skipped = 0
         var n = 0
+        val t0 = System.currentTimeMillis()
+        val synthMs = java.util.concurrent.atomic.AtomicLong(0)
+        val cacheHits = java.util.concurrent.atomic.AtomicInteger(0)
+        var units = 0
+        var encodeMs = 0L
+        var waitMs = 0L
+        // まとめている途中の文
+        var bufText = StringBuilder()
+        var bufRate = 1f
+        var bufPitch = 1f
+        val maxLen = try { (TextToSpeech.getMaxSpeechInputLength() - 1).coerceAtMost(1500) } catch (e: Exception) { 1500 }
         try {
-            // 画面を消しても作り終えるまで CPU を眠らせない（長くても3時間で外れる）
             wl = (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "shinkyu:trackBuild").apply {
                     setReferenceCounted(false); acquire(3 * 60 * 60 * 1000L)
                 }
-            synth = Synth(context.applicationContext)
+            val sy = Synth(context.applicationContext)
+            synth = sy
+            val voice = sy.voiceKey
+
+            fun submit(text: String, rate: Float, pitch: Float) {
+                units += 1
+                val key = cacheKey(voice, text, rate, pitch)
+                val idx = n++
+                acts.add(Act.Speak(synthExec.submit<Pcm?> {
+                    val cf = File(cacheDir(), "$key.pcm")
+                    if (cf.exists()) {
+                        val hit = readCache(cf)
+                        if (hit != null) { cacheHits.incrementAndGet(); return@submit hit }
+                    }
+                    val wav = File(wavDir, "u$idx.wav")
+                    val st = System.currentTimeMillis()
+                    val pcm = if (sy.toFile(text, rate, pitch, wav)) readWav(wav) else null
+                    synthMs.addAndGet(System.currentTimeMillis() - st)
+                    wav.delete()
+                    if (pcm != null && pcm.samples.isNotEmpty()) writeCache(cf, pcm)
+                    pcm
+                }))
+            }
+            fun flushText() {
+                if (bufText.isNotEmpty()) submit(bufText.toString(), bufRate, bufPitch)
+                bufText = StringBuilder()
+            }
+            // 先頭から順に、作り終えたものをAACへ。wait=true の時は作り終わるまで待つ
+            fun drain(wait: Boolean, keepAhead: Int) {
+                while (acts.isNotEmpty()) {
+                    val head = acts.peekFirst()
+                    when (head) {
+                        is Act.Mark -> {
+                            acts.pollFirst()
+                            markers.put(enc?.positionMs() ?: pendingSilenceMs)
+                            marks += 1
+                            j.done = marks
+                            emit("trackProgress", JSObject().put("id", j.id).put("done", marks).put("total", j.total))
+                        }
+                        is Act.Silence -> {
+                            acts.pollFirst()
+                            val e = System.currentTimeMillis()
+                            if (enc == null) pendingSilenceMs += head.ms else enc!!.silence(head.ms)
+                            encodeMs += System.currentTimeMillis() - e
+                        }
+                        is Act.Speak -> {
+                            val speaking = acts.count { it is Act.Speak }
+                            if (!head.fut.isDone && !wait && speaking <= keepAhead) return
+                            acts.pollFirst()
+                            val w = System.currentTimeMillis()
+                            val pcm = try { head.fut.get(150, TimeUnit.SECONDS) } catch (e: Exception) { null }
+                            waitMs += System.currentTimeMillis() - w
+                            if (j.canceled) return
+                            if (pcm == null || pcm.samples.isEmpty()) {
+                                skipped += 1
+                                failStreak += 1
+                                // 続けて失敗する時は、日本語の読み上げが使えない等。黙って空のファイルにしない
+                                if (failStreak >= 5) throw Exception("読み上げを音声にできませんでした。端末の読み上げの設定（日本語の音声データ）を確かめてください")
+                                continue
+                            }
+                            failStreak = 0
+                            val e = System.currentTimeMillis()
+                            if (enc == null) {
+                                enc = AacWriter(tmp, pcm.rate)
+                                if (pendingSilenceMs > 0) enc!!.silence(pendingSilenceMs)
+                            }
+                            enc!!.write(if (pcm.rate == enc!!.rate) pcm.samples else resample(pcm.samples, pcm.rate, enc!!.rate))
+                            encodeMs += System.currentTimeMillis() - e
+                        }
+                    }
+                }
+            }
+
             while (true) {
                 // JS から長く何も来ない（画面が閉じられた等）時は、作るのをやめる
                 val item = j.queue.poll(180, TimeUnit.SECONDS) ?: throw Exception("文が届かなくなりました")
                 if (item === End || j.canceled) break
                 val seg = item as JSONObject
                 when {
-                    seg.has("m") -> {
-                        markers.put(enc?.positionMs() ?: pendingSilenceMs)
-                        marks += 1
-                        j.done = marks
-                        emit("trackProgress", JSObject().put("id", j.id).put("done", marks).put("total", j.total))
-                    }
+                    seg.has("m") -> { flushText(); acts.add(Act.Mark) }
                     seg.has("s") -> {
                         val ms = seg.optLong("s", 0).coerceIn(0, 120000)
-                        if (enc == null) pendingSilenceMs += ms else enc.silence(ms)
+                        flushText()
+                        if (ms > 0) acts.add(Act.Silence(ms))
                     }
                     seg.has("t") -> {
-                        val text = seg.optString("t", "")
+                        val text = seg.optString("t", "").trim()
                         if (text.isBlank()) continue
-                        val wav = File(wavDir, "u${n++}.wav")
                         val rate = seg.optDouble("r", 1.0).toFloat().coerceIn(0.1f, 4f)
                         val pitch = seg.optDouble("p", 1.0).toFloat().coerceIn(0.1f, 4f)
-                        val pcm = if (synth.toFile(text, rate, pitch, wav)) readWav(wav) else null
-                        wav.delete()
-                        if (pcm == null || pcm.samples.isEmpty()) {
-                            skipped += 1
-                            failStreak += 1
-                            // 続けて失敗する時は、日本語の読み上げが使えない等。黙って空のファイルにしない
-                            if (failStreak >= 5) throw Exception("読み上げを音声にできませんでした。端末の読み上げの設定（日本語の音声データ）を確かめてください")
-                            continue
-                        }
-                        failStreak = 0
-                        if (enc == null) {
-                            enc = AacWriter(tmp, pcm.rate)
-                            if (pendingSilenceMs > 0) enc.silence(pendingSilenceMs)
-                        }
-                        enc.write(if (pcm.rate == enc.rate) pcm.samples else resample(pcm.samples, pcm.rate, enc.rate))
+                        if (bufText.isNotEmpty() && (rate != bufRate || pitch != bufPitch || bufText.length + text.length + 1 > maxLen)) flushText()
+                        if (bufText.isEmpty()) { bufRate = rate; bufPitch = pitch }
+                        bufText = StringBuilder(joinText(bufText.toString(), text))
                     }
                 }
+                // 読み上げを先に4つまで走らせ、その後ろの作り終えたものから変換する
+                drain(false, 4)
+                if (j.canceled) break
             }
+            if (!j.canceled) { flushText(); drain(true, 0) }
             if (j.canceled) throw InterruptedException("canceled")
             val e = enc ?: throw Exception("読み上げる文がありませんでした")
             e.finish()
@@ -200,6 +334,9 @@ class AudioTrackPlugin : Plugin() {
             if (!tmp.renameTo(out)) throw Exception("保存できませんでした")
             val result = JSObject().put("id", j.id).put("ok", true).put("durationMs", dur)
                 .put("bytes", out.length()).put("markers", markers).put("skipped", skipped)
+                .put("elapsedMs", System.currentTimeMillis() - t0).put("synthMs", synthMs.get())
+                .put("encodeMs", encodeMs).put("waitMs", waitMs)
+                .put("units", units).put("cacheHits", cacheHits.get())
             // 画面（WebView）が途中で読み込み直されて結果を受け取れなかった時のため、できあがりの情報を横に残す
             try { File(dir, j.id + ".json").writeText(result.toString()) } catch (x: Exception) { }
             emit("trackBuilt", result)
@@ -212,9 +349,13 @@ class AudioTrackPlugin : Plugin() {
             try { File(dir, j.id + ".json").writeText(result.toString()) } catch (x: Exception) { }
             emit("trackBuilt", result)
         } finally {
+            acts.forEach { if (it is Act.Speak) it.fut.cancel(true) }
+            synthExec.shutdownNow()
+            try { synthExec.awaitTermination(5, TimeUnit.SECONDS) } catch (e: Exception) { }
             try { synth?.shutdown() } catch (e: Exception) { }
             try { if (wl?.isHeld == true) wl.release() } catch (e: Exception) { }
             wavDir.listFiles()?.forEach { it.delete() }
+            pruneCache()
             job = null
         }
     }
@@ -228,6 +369,7 @@ class AudioTrackPlugin : Plugin() {
         @Volatile private var current: String? = null
         @Volatile private var done = false
         private var seq = 0
+        var voiceKey: String = ""
 
         init {
             tts = TextToSpeech(ctx) { status ->
@@ -253,6 +395,7 @@ class AudioTrackPlugin : Plugin() {
                     }?.maxByOrNull { it.quality }?.let { tts.voice = it }
                 }
             } catch (e: Exception) { }
+            voiceKey = try { tts.voice?.name ?: "" } catch (e: Exception) { "" }
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) { if (utteranceId == current) { done = true; latch?.countDown() } }
