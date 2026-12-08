@@ -61,6 +61,7 @@ class AudioTrackPlugin : Plugin() {
     private class BuildJob(val id: String, val total: Int) {
         val queue = LinkedBlockingQueue<Any>()
         @Volatile var canceled = false
+        @Volatile var done = 0
     }
 
     private object End
@@ -159,6 +160,7 @@ class AudioTrackPlugin : Plugin() {
                     seg.has("m") -> {
                         markers.put(enc?.positionMs() ?: pendingSilenceMs)
                         marks += 1
+                        j.done = marks
                         emit("trackProgress", JSObject().put("id", j.id).put("done", marks).put("total", j.total))
                     }
                     seg.has("s") -> {
@@ -196,14 +198,19 @@ class AudioTrackPlugin : Plugin() {
             enc = null
             out.delete()
             if (!tmp.renameTo(out)) throw Exception("保存できませんでした")
-            emit("trackBuilt", JSObject().put("id", j.id).put("ok", true).put("durationMs", dur)
-                .put("bytes", out.length()).put("markers", markers).put("skipped", skipped))
+            val result = JSObject().put("id", j.id).put("ok", true).put("durationMs", dur)
+                .put("bytes", out.length()).put("markers", markers).put("skipped", skipped)
+            // 画面（WebView）が途中で読み込み直されて結果を受け取れなかった時のため、できあがりの情報を横に残す
+            try { File(dir, j.id + ".json").writeText(result.toString()) } catch (x: Exception) { }
+            emit("trackBuilt", result)
         } catch (e: Throwable) {
             try { enc?.abort() } catch (x: Exception) { }
             tmp.delete()
             val canceled = j.canceled || e is InterruptedException
-            emit("trackBuilt", JSObject().put("id", j.id).put("ok", false).put("canceled", canceled)
-                .put("error", if (canceled) "やめました" else (e.message ?: "作れませんでした")))
+            val result = JSObject().put("id", j.id).put("ok", false).put("canceled", canceled)
+                .put("error", if (canceled) "やめました" else (e.message ?: "作れませんでした"))
+            try { File(dir, j.id + ".json").writeText(result.toString()) } catch (x: Exception) { }
+            emit("trackBuilt", result)
         } finally {
             try { synth?.shutdown() } catch (e: Exception) { }
             try { if (wl?.isHeld == true) wl.release() } catch (e: Exception) { }
@@ -496,6 +503,23 @@ class AudioTrackPlugin : Plugin() {
     @PluginMethod
     fun status(call: PluginCall) { activity.runOnUiThread { call.resolve(TrackPlayer.status()) } }
 
+    // 作っている途中か・できあがったか（画面を読み込み直したあとに、続きを出す・結果を拾うため）
+    @PluginMethod
+    fun meta(call: PluginCall) {
+        val id = safeId(call.getString("id"))
+        if (id == null) { call.resolve(JSObject().put("state", "none")); return }
+        val j = job
+        if (j != null && j.id == id) {
+            call.resolve(JSObject().put("state", "building").put("done", j.done).put("total", j.total))
+            return
+        }
+        val f = File(tracksDir(), "$id.json")
+        if (f.exists()) {
+            try { call.resolve(JSObject().put("state", "done").put("result", JSObject(f.readText()))); return } catch (e: Exception) { }
+        }
+        call.resolve(JSObject().put("state", "none"))
+    }
+
     // ── ファイル ──────────────────────────────────────────
     @PluginMethod
     fun info(call: PluginCall) {
@@ -516,6 +540,7 @@ class AudioTrackPlugin : Plugin() {
         activity.runOnUiThread {
             if (TrackPlayer.currentId == id) TrackPlayer.release()
             File(tracksDir(), "$id.m4a").delete()
+            File(tracksDir(), "$id.json").delete()
             call.resolve()
         }
     }

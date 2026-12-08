@@ -1,6 +1,6 @@
 // 音声学習の束（10・20・60・300・900問）を音声ファイルにして、何度でも聞く（2026-12-08）。
 // アプリ版（Android）だけ。作る・再生は lib/audioTracks.js → android/.../AudioTrackPlugin.kt。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as tr from '../lib/audioTracks.js';
 
 const RATES = [1, 1.25, 1.5, 2];
@@ -11,11 +11,10 @@ export default function AudioTracksCard({ makeRequest, questionCount = 0, rate =
   const [missing, setMissing] = useState({}); // id → true（ファイルが端末に無い）
   const [progress, setProgress] = useState(() => tr.getBuildState()); // {done, total, title}
   const [st, setSt] = useState(null); // 再生の状態（端末から）
-  const [playRate, setPlayRate] = useState(1);
-  const [loop, setLoop] = useState(false);
+  const [playRate, setPlayRate] = useState(() => tr.loadTrackPrefs().rate);
+  const [loop, setLoop] = useState(() => tr.loadTrackPrefs().loop);
   const [dragMs, setDragMs] = useState(null);
   const [busyId, setBusyId] = useState(null);
-  const savedPosRef = useRef(0);
 
   // 作っている途中の進み具合（画面を離れて戻っても続きを出す）。画面が無い間に終わった結果も知らせる
   useEffect(() => {
@@ -25,21 +24,30 @@ export default function AudioTracksCard({ makeRequest, questionCount = 0, rate =
       setTracks(tr.loadTracks());
       onToast?.(r.ok ? `✅ 「${r.track.title}」を作りました` : (r.canceled ? '作るのをやめました' : `⚠️ 作れませんでした：${r.error}`));
     }
+    // 作っている途中で画面が読み込み直されていたら、続きを出す（終わっていれば一覧へ拾う）
+    tr.recoverPendingBuild().then((x) => {
+      if (!x) return;
+      setTracks(tr.loadTracks());
+      onToast?.(x.ok ? `✅ 「${x.track.title}」を作りました` : (x.canceled ? '作るのをやめました' : `⚠️ 作れませんでした：${x.error}`));
+    });
     return off;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ファイルが端末に残っているか（アプリを入れ直す・端末を変えると無くなる）
+  // （位置を残すたびに一覧が新しくなるので、確かめ直すのはファイルの顔ぶれが変わった時だけ）
+  const idsKey = tracks.map((t) => t.id).join(',');
   useEffect(() => {
-    if (!native || tracks.length === 0) return;
+    if (!native || !idsKey) return undefined;
     let alive = true;
-    tr.trackFilesInfo(tracks.map((t) => t.id)).then((files) => {
+    const ids = idsKey.split(',');
+    tr.trackFilesInfo(ids).then((files) => {
       if (!alive) return;
       const m = {};
-      tracks.forEach((t) => { if (files[t.id] === -1) m[t.id] = true; });
+      ids.forEach((id) => { if (files[id] === -1) m[id] = true; });
       setMissing(m);
     });
     return () => { alive = false; };
-  }, [native, tracks]);
+  }, [native, idsKey]);
 
   // 再生の状態。どこまで聞いたかを覚えて、次に開いた時にそこから再生する
   useEffect(() => {
@@ -48,15 +56,10 @@ export default function AudioTracksCard({ makeRequest, questionCount = 0, rate =
     tr.trackStatus().then((s) => { if (alive && s?.id) setSt(s); });
     const off = tr.onTrackState((d) => {
       if (!alive) return;
-      if (d.stopped || !d.id) { setSt(null); return; }
+      if (d.stopped || !d.id) { setSt(null); setTracks(tr.loadTracks()); return; }
       setSt(d);
-      if (d.positionMs != null) {
-        const pos = d.ended ? 0 : d.positionMs;
-        if (Math.abs(pos - savedPosRef.current) > 4000 || d.ended || !d.playing) {
-          savedPosRef.current = pos;
-          setTracks(tr.updateTrack(d.id, { positionMs: pos }));
-        }
-      }
+      // どこまで聞いたかは lib/audioTracks.js が残す。止めた・聞き終えた時だけ一覧を読み直す
+      if (d.ended || !d.playing) setTimeout(() => { if (alive) setTracks(tr.loadTracks()); }, 300);
       if (d.ended) onToast?.('🎧 音声ファイルを最後まで聞きました');
       if (d.error) onToast?.(`⚠️ ${d.error}`);
     });
@@ -114,7 +117,7 @@ export default function AudioTracksCard({ makeRequest, questionCount = 0, rate =
     try {
       setBusyId(t.id);
       const s = await tr.playTrack(t, { rate: playRate, loop });
-      savedPosRef.current = t.positionMs || 0;
+      setTracks(tr.loadTracks());
       if (s) setSt(s);
     } catch (e) {
       if (e?.code === 'missing' || /見つかりません/.test(e?.message || '')) setMissing((m) => ({ ...m, [t.id]: true }));
@@ -144,11 +147,13 @@ export default function AudioTracksCard({ makeRequest, questionCount = 0, rate =
   };
   const changeRate = async (r) => {
     setPlayRate(r);
+    tr.saveTrackPrefs({ rate: r });
     if (st?.id) { const s = await tr.setTrackRate(r); if (s) setSt(s); }
   };
   const changeLoop = async () => {
     const v = !loop;
     setLoop(v);
+    tr.saveTrackPrefs({ loop: v });
     if (st?.id) { const s = await tr.setTrackLoop(v); if (s) setSt(s); }
   };
 
@@ -217,7 +222,7 @@ export default function AudioTracksCard({ makeRequest, questionCount = 0, rate =
                       {cur && st.playing ? '⏸ 止める' : '▶ 聞く'}
                     </button>
                     {cur && <button type="button" className="btn ghost sm" onClick={() => tr.stepTrack(1)} aria-label="次の問題へ">次の問題 ▶</button>}
-                    {cur && <button type="button" className="btn ghost sm" onClick={async () => { await tr.stopTrack(); setSt(null); }}>■ 閉じる</button>}
+                    {cur && <button type="button" className="btn ghost sm" onClick={async () => { await tr.stopTrack(); setSt(null); setTracks(tr.loadTracks()); }}>■ 閉じる</button>}
                     {!missing[t.id] && <button type="button" className="btn ghost sm" disabled={busyId === t.id} onClick={() => doExport(t)}>🎵 ミュージックへ書き出す</button>}
                     <button type="button" className="btn ghost sm" onClick={() => remove(t)}>🗑 消す</button>
                   </div>

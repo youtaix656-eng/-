@@ -293,6 +293,8 @@ export default function Pomodoro({ store, onToast }) {
     try {
       if (audioEngine.getSnapshot().playing) audioEngine.stop('pomodoro');
     } catch (e) { /* noop */ }
+    // 作った音声ファイル（lib/audioTracks.js）を聞いていれば、それも止める
+    try { window.dispatchEvent(new CustomEvent('shinkyu-study-break', { detail: { on: true } })); } catch (e) { /* noop */ }
     onToast?.('⏰ タイマーが終了しました。休憩です（音楽・音声学習を止めました）');
   }, [onToast, durationSec]);
 
@@ -327,6 +329,7 @@ export default function Pomodoro({ store, onToast }) {
         audioPausedByBreakRef.current = true;
         audioEngine.stop('pomodoro');
       }
+      try { window.dispatchEvent(new CustomEvent('shinkyu-study-break', { detail: { on: true } })); } catch (e) { /* noop */ }
       onToast?.(`☕ 休憩${ord.n}/${ord.total}（${phase.min}分）に入りました。音楽・音声学習を一時停止しました`);
     } else {
       playMusic();
@@ -334,6 +337,7 @@ export default function Pomodoro({ store, onToast }) {
         audioEngine.play();
         audioPausedByBreakRef.current = false;
       }
+      try { window.dispatchEvent(new CustomEvent('shinkyu-study-break', { detail: { on: false } })); } catch (e) { /* noop */ }
       onToast?.(`📖 勉強${ord.n}/${ord.total}（${phase.min}分）を始めます`);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

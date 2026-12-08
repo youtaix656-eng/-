@@ -222,6 +222,9 @@ function Opt({ on, onToggle, title, desc, disabled }) {
   );
 }
 
+// 音声ファイルで「問題」と数えない案内の項目（テーマ・残り◯問・2周目の案内）
+const TRACK_INFO_KINDS = new Set(['intro', 'progress', 'passNote']);
+
 export default function AudioMode({
   store, onToast, reviewPreset, onConsumePreset, onNavigate,
   onOpenFlashcardKeyword, onOpenMnemonicKeyword, onOpenGraphConcept, onOpenGlossaryTerm,
@@ -2471,14 +2474,23 @@ export default function AudioMode({
   // 束を音声ファイルにする時の中身（端末の読み上げで1つのファイルに書き出す）。
   // いま組まれている束（builtPlan）をそのまま使う＝画面で聞くのと同じ順・同じ読み方・同じ間。
   // 「自分で答える」の待ちはファイルには置けないので、考える間（秒）に置き換える。
+  // 音声ファイルの「問題」の数。問題番号を持たない読み方（数値まとめ・比較など）は、案内以外の項目を1つずつ数える
+  const trackNoOf = (b, i, useItems) => (useItems ? (TRACK_INFO_KINDS.has(b.kind) ? null : i) : (b.display?.qNo || null));
+  const trackCount = (() => {
+    const q = builtPlan.reduce((m, b) => Math.max(m, b.display?.qNo || 0), 0);
+    return q > 0 ? q : builtPlan.filter((b) => !TRACK_INFO_KINDS.has(b.kind)).length;
+  })();
   const makeTrackRequest = () => {
-    const qTotal = builtPlan.reduce((m, b) => Math.max(m, b.display?.qNo || 0), 0);
+    const useItems = !builtPlan.some((b) => b.display?.qNo);
+    const qTotal = trackCount;
     if (builtPlan.length === 0 || qTotal === 0) return { error: '読み上げる問題がありません' };
     const segments = [];
     let markers = 0;
+    let itemNo = 0;
     builtPlan.forEach((b) => {
       const steps = (b.steps || []).map((st) => (st && st.waitManual ? { ...st, waitManual: undefined, waitGap: st.waitGap || true } : st));
-      const no = b.display?.qNo || null;
+      if (useItems && !TRACK_INFO_KINDS.has(b.kind)) itemNo += 1;
+      const no = trackNoOf(b, itemNo, useItems);
       if (no) { segments.push({ m: no }); markers += 1; }
       expandBatchOps(engine.stepsToBatchOps(steps).ops).forEach((op) => {
         if (op.silenceMs != null) { if (op.silenceMs > 0) segments.push({ s: Math.min(Math.round(op.silenceMs), 120000) }); return; }
@@ -3829,9 +3841,11 @@ export default function AudioMode({
     setPillCourse(nc);
     if (type === 'break') {
       engine.stop('course');
+      try { window.dispatchEvent(new CustomEvent('shinkyu-study-break', { detail: { on: true } })); } catch (e) { /* noop */ }
       onToast?.(`☕ 休憩 ${ord.n}/${ord.total}（5分・無音）。終わったら続きから再生します`);
     } else {
       onToast?.(`📖 勉強 ${ord.n}/${ord.total}。続きから再生します`);
+      try { window.dispatchEvent(new CustomEvent('shinkyu-study-break', { detail: { on: false } })); } catch (e) { /* noop */ }
       if (!engine.getSnapshot().playing) engine.play();
     }
   };
@@ -4514,7 +4528,7 @@ export default function AudioMode({
           <Suspense fallback={<p className="hint">読み込み中…</p>}>
             <AudioTracksCard
               makeRequest={makeTrackRequest}
-              questionCount={builtPlan.reduce((m, b) => Math.max(m, b.display?.qNo || 0), 0)}
+              questionCount={trackCount}
               rate={rate}
               onToast={onToast}
             />
