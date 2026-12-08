@@ -196,6 +196,12 @@ class NativeTtsPlugin : Plugin() {
             params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume)
             val r = engine.speak(text, TextToSpeech.QUEUE_ADD, params, id)
             if (r == TextToSpeech.SUCCESS) watchStart(id, 0) {
+                // うしろに別の分が並んでいる時（1問ぶんをまとめて並べた時）は並べ直さない（後ろへ回ると
+                // 順番が入れ替わる）。失敗として返し、JS が数えて次へ進む
+                if (pending.keys.any { k -> (seqOf(k) ?: -1L) > (seqOf(id) ?: Long.MAX_VALUE) }) {
+                    call.reject("読み上げが始まりませんでした")
+                    return@watchStart
+                }
                 // 捨てられていた：同じ文をもう一度並べる（同じ呼び出しに結びつけ直す）
                 val again = "u" + (++seq)
                 pending[again] = call
@@ -228,7 +234,11 @@ class NativeTtsPlugin : Plugin() {
         val check = object : Runnable {
             override fun run() {
                 if (!pending.containsKey(id) || started.contains(id)) return
-                val speaking = try { tts?.isSpeaking == true } catch (e: Exception) { false }
+                // 1問ぶんをまとめて並べた時（2026-12-08）：自分より前に並べた分がまだ終わっていなければ、
+                // 順番を待っているだけ（無音の間は isSpeaking が false の端末がある）。失くしたと判断しない。
+                val mySeq = seqOf(id)
+                val waitingBehind = mySeq != null && pending.keys.any { k -> k != id && (seqOf(k) ?: Long.MAX_VALUE) < mySeq }
+                val speaking = waitingBehind || try { tts?.isSpeaking == true } catch (e: Exception) { false }
                 if (speaking) { quiet = 0; handler.postDelayed(this, START_CHECK_MS); return }
                 quiet += 1
                 if (quiet < 2) { handler.postDelayed(this, START_CHECK_MS); return }
@@ -240,6 +250,8 @@ class NativeTtsPlugin : Plugin() {
         }
         handler.postDelayed(check, START_CHECK_MS)
     }
+
+    private fun seqOf(id: String): Long? = id.drop(1).toLongOrNull()
 
     // JS 側の見張りが「読み上げが止まったまま」と判断した時に、エンジンを作り直す
     @PluginMethod

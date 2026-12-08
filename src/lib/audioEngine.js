@@ -9,7 +9,7 @@
 //    Web Speech API が停止する（アプリ内での画面遷移のみ継続可能）。
 
 import { useSyncExternalStore } from 'react';
-import { speak, cancelSpeech, wait, speakCloned, cancelClonedSpeech, nativeTts } from './speech.js';
+import { speak, cancelSpeech, wait, speakCloned, cancelClonedSpeech, nativeTts, canBatchNative, playNativeBatch, expectedOpMs } from './speech.js';
 import { nativeAudioStart, nativeAudioUpdate, nativeAudioStop, nativeAudioPing, onNativeAudioControl, isNativeApp, nativeKeepAwake } from './nativeBridge.js';
 import { setAudioPlaying } from './runtimeFlags.js';
 import { beep } from './sound.js';
@@ -246,8 +246,82 @@ export function load(newPlan, { sig = null, startIndex = 0 } = {}) {
   });
 }
 
+// アプリ版：1問ぶんを先にまとめて端末の読み上げに並べられるか（自分で答える待ち・クローン音声は1つずつ）
+function canBatch(steps) {
+  if (!canBatchNative()) return false;
+  if (settings.cloneVoice?.apiKey && settings.cloneVoice?.voiceId) return false;
+  return steps.length > 0 && steps.every((st) => !st.waitManual);
+}
+// 1問ぶんの手順を ops（読む／無音）に直す（純関数に近い：設定の値だけ読む）
+export function stepsToBatchOps(steps) {
+  const ops = [];
+  const owner = [];
+  steps.forEach((step, si) => {
+    const push = (op, kind) => { ops.push(op); owner.push({ si, kind }); };
+    if (step.say) push({ say: step.say, rate: step.rate ?? settings.rate, pitch: step.pitch ?? settings.pitch, volume: settings.volume }, 'say');
+    if (step.tone) push({ silenceMs: typeof step.tone === 'number' ? 350 : 450 }, 'tone');
+    if (step.wait) push({ silenceMs: scaledMs(step.wait) }, 'wait');
+    if (step.waitGap) {
+      const g = typeof step.waitGap === 'number'
+        ? step.waitGap
+        : (step.waitGap === 'cap2' ? Math.min(settings.gapSeconds, 2) : settings.gapSeconds);
+      push({ silenceMs: scaledMs(g * 1000) }, 'gap');
+    }
+    if (step.waitNextGap) push({ silenceMs: scaledMs(settings.nextGapSeconds * 1000) }, 'next');
+  });
+  return { ops, owner };
+}
+async function playOneBatch(steps, signal) {
+  const { ops, owner } = stepsToBatchOps(steps);
+  let reached = 0; // ここまでの手順の画面の切り替え（phase）を出した
+  const reach = (si) => {
+    while (reached <= si && reached < steps.length) {
+      const st = steps[reached];
+      if (st.phase) emit({ phase: st.phase, pass: st.pass || 1 });
+      reached += 1;
+    }
+  };
+  const begin = (j) => {
+    if (j >= ops.length) { reach(steps.length - 1); return; }
+    reach(owner[j].si);
+    if (owner[j].kind === 'tone') {
+      const tone = steps[owner[j].si].tone;
+      beep(1, typeof tone === 'number' ? tone : 740, 60);
+    }
+    markStep(expectedOpMs(ops[j]) + 5000);
+  };
+  begin(0);
+  // 失敗は「続けて」数える（1つでも読めたら0に戻す。1つずつ読んでいた時と同じ数え方）
+  const onSpeakResult = (ok) => {
+    if (ok) { speakFailStreak = 0; return; }
+    console.warn('読み上げを1つ飛ばしました');
+    speakFailStreak += 1;
+    if (speakFailStreak >= FAIL_STOP_AFTER) {
+      speakFailStreak = 0;
+      stop('failing');
+      noteStop('failing');
+    }
+  };
+  await playNativeBatch(ops, { signal, onOpDone: (j) => { if (!signal.aborted) begin(j + 1); }, onSpeakResult });
+  if (signal.aborted) return;
+  reach(steps.length - 1);
+}
+
 async function playOne(item, signal) {
   const steps = item?.steps || [];
+  if (canBatch(steps)) {
+    try {
+      return await playOneBatch(steps, signal);
+    } catch (e) {
+      if (e?.name === 'TtsUnavailable') {
+        stop('unavailable');
+        endNativeService();
+        emit({ ttsUnavailable: true });
+        throw new DOMException('aborted', 'AbortError');
+      }
+      throw e;
+    }
+  }
   for (const step of steps) {
     if (signal.aborted) return;
     {

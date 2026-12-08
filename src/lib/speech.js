@@ -278,6 +278,111 @@ export async function speak(text, { rate = 1, pitch = 1, volume = 1, voice = nul
   }
 }
 
+// ---- アプリ版：1問ぶんをまとめて端末の読み上げに並べる（2026-12-08・バックグラウンドで止まる対策） ----
+// これまでは「読む→終わりの知らせ→次を頼む」を1つずつくり返していたので、区切りごとに WebView の JS が
+// 起きる必要があった。画面を消している間は JS が遅れて起きる・しばらく起きないことがあり、その間は
+// 区切りの所で黙ってしまう（＝途中で止まったように聞こえる）。1問ぶん（問題・間・正解・解説・次までの間）を
+// 先にまとめて並べておけば、JS が遅れても端末の読み上げが最後まで読み続ける。
+// ops：[{ say, rate, pitch, volume } | { silenceMs }]。onOpDone(i) はその op を読み終えた時（画面の切り替え用）。
+// 戻り値：{ failed: 失敗した数, reset: 固まって作り直したか }。
+export function canBatchNative() {
+  const p = nativeTts();
+  return !!(p && typeof p.speak === 'function' && typeof p.silence === 'function');
+}
+export const BATCH_SPEAK_SLACK_MS = 12000;
+export const BATCH_SILENCE_SLACK_MS = 6000;
+export function expectedOpMs(op) {
+  if (op.silenceMs != null) return op.silenceMs + BATCH_SILENCE_SLACK_MS;
+  return (String(op.say || '').length * 300) / Math.max(0.3, op.rate || 1) + BATCH_SPEAK_SLACK_MS;
+}
+// 長い文を区切った ops にする（純関数）
+export function expandBatchOps(ops) {
+  const out = [];
+  (ops || []).forEach((op, i) => {
+    if (!op) return;
+    if (op.silenceMs != null) {
+      const ms = Math.round(op.silenceMs);
+      if (ms > 0) out.push({ silenceMs: Math.min(ms, 120000), src: i });
+      return;
+    }
+    const t = String(op.say || '').trim();
+    if (!t) return;
+    splitForSpeech(t, NATIVE_CHUNK_MAX).forEach((chunk) => out.push({ ...op, say: chunk, src: i }));
+  });
+  return out;
+}
+export async function playNativeBatch(ops, { signal, onOpDone, onSpeakResult } = {}) {
+  const p = nativeTts();
+  const list = expandBatchOps(ops);
+  const result = { failed: 0, reset: false };
+  if (!p || list.length === 0) return result;
+  if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+  let aborted = false;
+  const onAbort = () => { aborted = true; try { p.stop({}); } catch (e) { /* noop */ } };
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  // 先に全部を並べる（Capacitor は呼び出しを順に処理するので、並べた順に読まれる）
+  const issue = (op) => {
+    try {
+      const r = op.silenceMs != null
+        ? p.silence({ ms: op.silenceMs })
+        : p.speak({ text: op.say, rate: clampSpeechRate(op.rate), pitch: op.pitch ?? 1, volume: Math.max(0, Math.min(1, op.volume ?? 1)) });
+      return Promise.resolve(r).then((v) => ({ ok: true, v }), (e) => ({ ok: false, e }));
+    } catch (e) {
+      return Promise.resolve({ ok: false, e });
+    }
+  };
+  let promises = list.map(issue);
+  let reissued = false;
+  try {
+    for (let k = 0; k < list.length; k++) {
+      // 見張り：この1つが読み終わるはずの時間を過ぎても返ってこない時は、固まったとみなして
+      // エンジンを作り直し、残りを並べ直す（1回だけ）。それでも駄目なら、この問題の残りは飛ばす。
+      let watch = null;
+      const timeout = new Promise((res) => { watch = setTimeout(() => res({ timeout: true }), expectedOpMs(list[k])); });
+      const r = await Promise.race([promises[k], timeout]);
+      clearTimeout(watch);
+      if (aborted || signal?.aborted) throw new DOMException('aborted', 'AbortError');
+      const canceled = r.ok && r.v && r.v.canceled;
+      if (r.timeout || canceled) {
+        // 端末側で止められた（固まった・ほかの読み上げに割り込まれた）。残りを一度だけ並べ直す
+        // 並んでいる残りは一度捨ててから並べ直す（捨てずに並べると、同じ文が2回読まれる）
+        try { p.stop({}); } catch (e) { /* noop */ }
+        if (r.timeout) {
+          result.reset = true;
+          try { if (typeof p.reset === 'function') p.reset({}); } catch (e) { /* noop */ }
+          try { window.dispatchEvent(new Event('shinkyu-tts-reset')); } catch (e) { /* noop */ }
+        }
+        if (reissued) break;
+        reissued = true;
+        // 止めたあとに返ってくる前の分を待たないよう、少し置いてから並べ直す
+        await waitTimer(150, signal);
+        const rest = list.slice(r.timeout ? k + 1 : k);
+        const restPromises = rest.map(issue);
+        promises = [...promises.slice(0, list.length - rest.length), ...restPromises];
+        if (!r.timeout) { k -= 1; continue; }
+        if (k === list.length - 1 || list[k + 1].src !== list[k].src) onOpDone?.(list[k].src);
+        continue;
+      }
+      if (!r.ok) {
+        if (r.e?.code === 'unavailable') {
+          const err = new Error(r.e?.message || '読み上げを使えません');
+          err.name = 'TtsUnavailable';
+          try { p.stop({}); } catch (e) { /* noop */ }
+          throw err;
+        }
+        result.failed += 1;
+      }
+      // 読む op の成否を1つずつ知らせる（続けて何回失敗したかを数えるため。無音は数えない）
+      if (list[k].silenceMs == null) onSpeakResult?.(!!r.ok);
+      // 長い文を区切った時は、最後の区切りを読み終えた時だけ知らせる
+      if (k === list.length - 1 || list[k + 1].src !== list[k].src) onOpDone?.(list[k].src);
+    }
+  } finally {
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+  return result;
+}
+
 // 画面の部品（問題を切り替えた・カードを離れた等）が「自分の読み上げ」を止めたい時に使う。
 // 音声学習が再生中（下部バーで聞きながら一問一答などを使っている時）は止めない——以前は問題を
 // 移るたびに音声学習の読み上げまで切れていた（アプリ版は端末の読み上げが1本なのでとくに目立つ）。

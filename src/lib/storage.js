@@ -73,12 +73,26 @@ const DEBOUNCE_MS = 400;
 const pending = new Map(); // key -> まだ実際には書き込んでいない最新値
 let flushTimer = null;
 
+// 書き込みが続く間ずっと先送りにしない（2026-12-08）。画面を消して長く聞いていると、1問ごとの書き込みで
+// 待ち時間が毎回最初からになり、しかも裏ではタイマー自体が遅れるので、何分も書かれないことがあった。
+// 最初に待ち始めてから MAX_DEFER_MS を過ぎたら、その場で書く。
+const MAX_DEFER_MS = 5000;
+let deferSince = 0;
 function scheduleFlush() {
   if (flushTimer) clearTimeout(flushTimer);
-  flushTimer = setTimeout(() => { flushTimer = null; flushPending(); }, DEBOUNCE_MS);
+  const now = Date.now();
+  if (!deferSince) deferSince = now;
+  if (now - deferSince >= MAX_DEFER_MS) {
+    flushTimer = null;
+    deferSince = 0;
+    flushPending();
+    return;
+  }
+  flushTimer = setTimeout(() => { flushTimer = null; deferSince = 0; flushPending(); }, DEBOUNCE_MS);
 }
 
 async function flushPending() {
+  deferSince = 0;
   if (pending.size === 0) return;
   const entries = [...pending.entries()];
   pending.clear();
