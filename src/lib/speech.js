@@ -137,6 +137,8 @@ function speakOneNative(p, text, { rate, pitch, volume, signal }) {
       if (done) return;
       try { p.stop({}); } catch (e) { /* noop */ }
       try { if (typeof p.reset === 'function') p.reset({}); } catch (e) { /* noop */ }
+      // 止まらずに続けるが、起きたことは「止まった記録」に残す（audioEngine.js が受ける）
+      try { window.dispatchEvent(new Event('shinkyu-tts-reset')); } catch (e) { /* noop */ }
       finish(resolve);
     }, expectMs);
     Promise.resolve(p.speak({ text, rate, pitch, volume: Math.max(0, Math.min(1, volume)) }))

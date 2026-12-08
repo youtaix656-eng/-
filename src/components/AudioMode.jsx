@@ -2895,8 +2895,9 @@ export default function AudioMode({
     const isItem = (d) => d && !['progress', 'intro', 'passNote'].includes(d.kind);
     const qTotal = displays.filter(isItem).length;
     const qDone = displays.slice(0, index).filter(isItem).length;
-    // 「60問で止めない」を選んだ人は止めない（画面を消して聞いていると、休憩の案内が見えず止まったように感じる）
-    if (settings.audioBreakEvery60 === false) return;
+    // 60問の区切りで止めるのは、自分で「60問ごとに休む」を選んだ時だけ（2026-12-08から既定は止めない）。
+    // 画面を消して長く聞いていると、区切りの休憩が「途中で止まった」としか分からなかった（300問で4回止まっていた）。
+    if (settings.audioBreakEvery60 !== true) return;
     if (qTotal > BREAK_EVERY && qDone > 0 && qDone % BREAK_EVERY === 0 && breakNotifiedRef.current !== index) {
       breakNotifiedRef.current = index;
       engine.stop('break60');
@@ -5464,10 +5465,10 @@ export default function AudioMode({
             </div>
             {/* 長く聞く：60問の区切りで止めない（画面を消して長時間聞いていると、区切りの休憩が「途中で止まった」に聞こえる） */}
             <div className="chip-row player-long-row" role="group" aria-label="長く聞く">
-              <button className={`chip ${settings.audioBreakEvery60 === false ? 'active' : ''}`} aria-pressed={settings.audioBreakEvery60 === false} onClick={() => {
-                const v = settings.audioBreakEvery60 !== false;
-                updateSettings({ audioBreakEvery60: !v });
-                onToast?.(v ? '⏩ 長く聞く：60問の区切りで止めずに続けます' : '60問ごとにひと休みします');
+              <button className={`chip ${settings.audioBreakEvery60 !== true ? 'active' : ''}`} aria-pressed={settings.audioBreakEvery60 !== true} onClick={() => {
+                const v = settings.audioBreakEvery60 !== true;
+                updateSettings({ audioBreakEvery60: v });
+                onToast?.(v ? '60問ごとにひと休みします（⏩をもう一度押すと止めずに続けます）' : '⏩ 長く聞く：60問の区切りで止めずに続けます');
               }}>⏩ 長く聞く（60問で止めない）</button>
             </div>
             <div className="chip-row player-read-row" role="group" aria-label="1問だけリピート">
@@ -5643,7 +5644,7 @@ export default function AudioMode({
                   <label className="hint" style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}>
                     <input
                       type="checkbox"
-                      checked={settings.audioBreakEvery60 === false}
+                      checked={settings.audioBreakEvery60 !== true}
                       onChange={(e) => updateSettings({ audioBreakEvery60: !e.target.checked })}
                     />
                     次から{BREAK_EVERY}問の区切りで止めない（最後まで続けて流す）

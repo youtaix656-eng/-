@@ -361,6 +361,7 @@ export const STOP_REASON_LABELS = {
   unavailable: '端末の読み上げが使えない',
   background: '裏に回って読み上げが止められた',
   end: '最後まで聞き終えた',
+  ttsReset: '読み上げが固まったので作り直して続けた（止まってはいない）',
   other: 'そのほか',
 };
 export function loadStopLog() {
@@ -387,6 +388,11 @@ function recordStop(reason) {
     const list = [entry, ...loadStopLog()].slice(0, STOP_LOG_MAX);
     localStorage.setItem(STOP_LOG_KEY, JSON.stringify(list));
   } catch (e) { /* noop */ }
+}
+
+// 端末の読み上げが固まって作り直した時（speech.js の見張り）。止めずに続けるが、記録には残す
+if (typeof window !== 'undefined') {
+  try { window.addEventListener('shinkyu-tts-reset', () => { if (running) recordStop('ttsReset'); }); } catch (e) { /* noop */ }
 }
 
 let completedSeq = 0;
