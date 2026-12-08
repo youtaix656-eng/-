@@ -360,6 +360,7 @@ export const STOP_REASON_LABELS = {
   pomodoro: 'ポモドーロの休憩',
   unavailable: '端末の読み上げが使えない',
   background: '裏に回って読み上げが止められた',
+  end: '最後まで聞き終えた',
   other: 'そのほか',
 };
 export function loadStopLog() {
@@ -485,7 +486,7 @@ async function runFrom(start) {
       else i += 1;
     }
     if (!settings.loop && i >= plan.length && running) {
-      stop();
+      stop('end');
       endNativeService();
       emit({ index: 0, phase: 'question', display: plan[0]?.display || null, started: false, finished: true, finishedBy: 'end' });
     }

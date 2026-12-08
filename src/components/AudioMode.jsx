@@ -32,7 +32,7 @@ import { roundKey, formatRound, isSameRound } from '../lib/round.js';
 import { beep, vibrate, bellRing } from '../lib/sound.js';
 import { startTicker } from '../lib/pomoTicker.js';
 import { isVoiceCommandSupported, parseVoiceCommand, listenOnce } from '../lib/voiceCommand.js';
-import { isNativeApp, nativeNotifyDone, nativeBatteryIgnoring, openNativeBatterySettings } from '../lib/nativeBridge.js';
+import { isNativeApp, nativeNotifyDone, nativeBatteryIgnoring, openNativeBatterySettings, nativeKeepAliveSet, nativeKeepAliveClear } from '../lib/nativeBridge.js';
 import { detectHeadphoneHint } from '../lib/headphones.js';
 import {
   loadAudioReviewLog, recordAudioReviewStart, recordAudioReviewFinish,
@@ -2071,6 +2071,9 @@ export default function AudioMode({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [source, mode, selectedKeyword, chain, summary, flashcard, shuffleOn, filterSubject, filterGenre, filterKeyword, filterRound, reviewTarget, reviewOffset, newOnly, progressAnnounceOn, questions.length, plan.length, customReviewIds, frozenReviewIds]
   );
+  // 「選んだらそのまま再生」（requestAutoPlay）の受け皿が、今の束をエンジンが読み込んだかを見るための値。
+  // 以前は一度も入れておらず、束が先に組み上がっている時（同じ束を選び直した・少し待ってから頼んだ）は再生されなかった。
+  latestPlanSigRef.current = planSig;
   // 以前の形の署名（読み方の設定も含んでいた）。この版へ上がる前に保存した「続きから」の位置を
   // 1回目だけは引き継げるように、読み込み時の照合にだけ使う。
   const legacyPlanSig = useMemo(
@@ -3201,6 +3204,24 @@ export default function AudioMode({
     const justFinished = snap.finished && !prevFinishedRef.current;
     prevFinishedRef.current = snap.finished;
     if (!justFinished) return;
+    // 何も選ばずに▶で始めた「まず60問」は、聞き終えても止めずに次の60問へ進む。
+    // 以前はここで黙って終わっていて、長く聞いていると「60問で止まった」としか分からなかった。
+    if (autoTargetRef.current && reviewTarget === AUTO_FIRST_TARGET && source === 'all' && mode === 0) {
+      const n = questions.length;
+      const next = (reviewOffset || 0) + AUTO_FIRST_TARGET;
+      if (next < n) {
+        cancelSpeech();
+        speak(`${AUTO_FIRST_TARGET}問聞きました。続けて次の${AUTO_FIRST_TARGET}問へ進みます。`, { rate, pitch: settings.speechPitch || 1, voice: selectedVoice() }).catch(() => {});
+        setReviewOffsetPersist(next);
+        // アプリ版：束の終わりで止めた裏で動き続けるためのサービスを、次の束が始まるまでつなぐ
+        // （止まったままの数秒で、画面を消している端末にアプリを凍結されないように）
+        nativeKeepAliveSet('next', { title: '音声学習', body: `次の${AUTO_FIRST_TARGET}問へ進みます` });
+        // 知らせを読み終えてから再生する（すぐ始めると知らせが切れる）
+        setTimeout(() => requestAutoPlay(), 2500);
+        setTimeout(() => nativeKeepAliveClear('next'), 12000);
+        return;
+      }
+    }
     if (!(source === 'review' || (source === 'filter' && newOnly))) {
       // ユーザー指定：科目の音声を再生していく（インプット）等、間違えた問題／まだ解いていない
       // 問題だけモード以外で一周（最後まで）聞き終えたら、短くそれだけ声で知らせる
@@ -5440,6 +5461,14 @@ export default function AudioMode({
             <div className="chip-row player-repeat-row" role="group" aria-label="1問を読む回数">
               <button className={`chip ${readTimes === 1 ? 'active' : ''}`} aria-pressed={readTimes === 1} onClick={() => { if (readTimes !== 1) { updateSettings({ audioReadTimes: 1 }); onToast?.('1回読んだら次の問題へ進みます（次の問題から）'); } }}>1️⃣ 1回で次へ</button>
               <button className={`chip ${readTimes === 2 ? 'active' : ''}`} aria-pressed={readTimes === 2} onClick={() => { if (readTimes !== 2) { updateSettings({ audioReadTimes: 2 }); onToast?.('2回続けて読んでから次の問題へ進みます（次の問題から）'); } }}>2️⃣ 2回続けて次へ</button>
+            </div>
+            {/* 長く聞く：60問の区切りで止めない（画面を消して長時間聞いていると、区切りの休憩が「途中で止まった」に聞こえる） */}
+            <div className="chip-row player-long-row" role="group" aria-label="長く聞く">
+              <button className={`chip ${settings.audioBreakEvery60 === false ? 'active' : ''}`} aria-pressed={settings.audioBreakEvery60 === false} onClick={() => {
+                const v = settings.audioBreakEvery60 !== false;
+                updateSettings({ audioBreakEvery60: !v });
+                onToast?.(v ? '⏩ 長く聞く：60問の区切りで止めずに続けます' : '60問ごとにひと休みします');
+              }}>⏩ 長く聞く（60問で止めない）</button>
             </div>
             <div className="chip-row player-read-row" role="group" aria-label="1問だけリピート">
               <button className={`chip ${repeatOne ? 'active' : ''}`} aria-pressed={repeatOne} onClick={() => {

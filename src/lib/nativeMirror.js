@@ -37,13 +37,52 @@ export function pickNewerRaw(local, native) {
   return stampOf(native) > stampOf(local) ? native : local;
 }
 
-export function mirrorToNative(key, raw) {
-  const p = prefs();
-  if (!p) return;
+// 端末への書き込みはまとめる（2026-12-08）。
+// Capacitor はすべてのプラグインの呼び出しを1本の作業スレッドで順に処理するので、1問ごとに
+// 大きな再生履歴（数万字）を commit していると、その後ろに並んだ読み上げ（NativeTts）の呼び出しが
+// 待たされ、長く聞くほど問題の切れ目で止まったように聞こえることがあった。
+// 同じキーは最後の値だけを MIRROR_DELAY_MS ごとにまとめて書き、同じ値は書き直さない。
+// 裏に回る時・閉じる時はすぐ書く（急に閉じても残すという目的は変えない）。消す時は今までどおりすぐ。
+export const MIRROR_DELAY_MS = 4000;
+const pending = new Map();
+const lastWritten = new Map();
+let timer = null;
+let listening = false;
+
+function writeNow(p, key, raw) {
   try {
     const r = raw == null ? p.remove({ key }) : p.set({ key, value: String(raw) });
     Promise.resolve(r).catch(() => {});
+    lastWritten.set(key, raw == null ? null : String(raw));
   } catch { /* 書けなくても再生は続ける */ }
+}
+
+export function flushNativeMirror() {
+  if (timer) { clearTimeout(timer); timer = null; }
+  const p = prefs();
+  if (!p) { pending.clear(); return; }
+  for (const [key, raw] of pending) writeNow(p, key, raw);
+  pending.clear();
+}
+
+function listen() {
+  if (listening || typeof document === 'undefined') return;
+  listening = true;
+  try {
+    document.addEventListener('visibilitychange', () => { if (document.hidden) flushNativeMirror(); });
+    window.addEventListener('pagehide', flushNativeMirror);
+  } catch { /* noop */ }
+}
+
+export function mirrorToNative(key, raw) {
+  const p = prefs();
+  if (!p) return;
+  if (raw == null) { pending.delete(key); writeNow(p, key, null); return; }
+  const v = String(raw);
+  if (lastWritten.get(key) === v && !pending.has(key)) return;
+  pending.set(key, v);
+  listen();
+  if (!timer) timer = setTimeout(flushNativeMirror, MIRROR_DELAY_MS);
 }
 
 // 起動時に一度だけ：端末の控えの方が新しければ localStorage へ戻す。最大 ms だけ待つ（起動を止めない）。
