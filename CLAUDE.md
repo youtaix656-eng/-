@@ -244,6 +244,7 @@ main への push で `.github/workflows/deploy.yml` が同じ Pages 成果物に
 | `maai/` | `/maai` | 間合い（まあい。恋愛の心理学を「近づき方」と「気づき方」の両方から。自分の側でできること30件＋人を思いどおりにする型31件＋同意8件。Vite + React JSX・端末内保存のみ）。詳細は `maai/README.md` |
 | `chou/` | `/chou` | 腸（ちょう。お腹の悩み・腸活。IBS 中心。お腹の記録を、受診のときに渡せる形にする。Vite + React JSX・端末内保存のみ）。詳細は `chou/README.md` |
 | `kundalini/` | `/kundalini` | クンダリーニトラッカー（オナ禁の継続日数とチャクラレベル＝象徴的な区切りの記録。衝動時の冷却タイマー・呼吸ガイド。Vite + React TypeScript・PWA・端末内保存のみ）。詳細は `kundalini/README.md` |
+| `speed-study/` | `/speed-study` | 速読・想起練習・速聴（ホーム画面のみ。左＝速読・青／真ん中＝想起練習・黄／右＝速聴・赤。並びと色は `src/App.jsx` の `MODES`。2026-12-09・ユーザー指定で中身はまだ作らない。Vite + React JSX） |
 | `earpomo/` | `/earpomo` | EarPomo（イヤホン専用・黒背景のみの、静かなポモドーロタイマー。自分の曲をバックグラウンド再生しながら集中する。スケジュール手入力→カレンダー連携・記録（統計）。Vite + React TypeScript・PWA・端末内保存のみ）。詳細は `earpomo/README.md` |
 
 
@@ -1770,6 +1771,7 @@ kundalini と同じくルートの `npm test` の再帰探索には拾われな�
   | 腸（ちょう） | https://youtaix656-eng.github.io/-/chou |
 | クンダリーニトラッカー | https://youtaix656-eng.github.io/-/kundalini |
 | EarPomo | https://youtaix656-eng.github.io/-/earpomo |
+| 速読・想起練習・速聴 | https://youtaix656-eng.github.io/-/speed-study |
 - 読みやすい写真を使う。
 
 ## 継続して意識する開発方針（ユーザー指定・重要）

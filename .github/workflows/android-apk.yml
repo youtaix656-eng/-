@@ -20,6 +20,7 @@ on:
       - 'chou/**'
       - 'kundalini/**'
       - 'earpomo/**'
+      - 'speed-study/**'
       - '**/*.md'
   workflow_dispatch: {}
 

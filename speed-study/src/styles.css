@@ -1,0 +1,31 @@
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; }
+body {
+  background: #000;
+  font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+}
+/* 3つを横一列に。狭い画面でも左・真ん中・右の並びを崩さない */
+.home {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  height: 100%;
+  padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom));
+}
+.panel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  min-width: 0;
+}
+.panel-label {
+  font-size: clamp(16px, 5vw, 40px);
+  font-weight: 700;
+  writing-mode: horizontal-tb;
+  text-align: center;
+  word-break: keep-all;
+}
+.panel-blue { background: #1e6fe0; color: #fff; }
+.panel-yellow { background: #f5c518; color: #000; }
+.panel-red { background: #d7263d; color: #fff; }
