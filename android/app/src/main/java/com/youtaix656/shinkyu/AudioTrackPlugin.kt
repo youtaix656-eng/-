@@ -22,6 +22,7 @@ import android.os.PowerManager
 import android.os.StatFs
 import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import android.speech.tts.UtteranceProgressListener
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -54,6 +55,11 @@ import java.util.concurrent.TimeUnit
  *
  * ブラウザ版の読み上げ（speechSynthesis）は音を取り出せないので、この機能はアプリ版だけ。
  */
+// 同時に立ち上げる読み上げの数（端末の読み上げが中で1本しか動かない端末では、増やしても速くならない）
+private const val SYNTH_WORKERS = 3
+// 無音を書く時に使い回すゼロの音（毎回作らない）
+private val ZERO = ShortArray(4096)
+
 @CapacitorPlugin(name = "AudioTrack")
 class AudioTrackPlugin : Plugin() {
     private val exec = Executors.newSingleThreadExecutor()
@@ -198,9 +204,11 @@ class AudioTrackPlugin : Plugin() {
         val tmp = File(dir, j.id + ".part")
         val out = File(dir, j.id + ".m4a")
         val wavDir = File(context.cacheDir, "track-build").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-        val synthExec = Executors.newSingleThreadExecutor()
+        var synthExec: java.util.concurrent.ExecutorService? = null
+        // 残す音の書き込みは別のスレッドで（読み上げ・変換を待たせない）
+        val cacheWriter = Executors.newSingleThreadExecutor()
         var wl: PowerManager.WakeLock? = null
-        var synth: Synth? = null
+        val synths = ArrayList<Synth>()
         var enc: AacWriter? = null
         val markers = JSArray()
         val acts = java.util.ArrayDeque<Act>()
@@ -225,26 +233,47 @@ class AudioTrackPlugin : Plugin() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "shinkyu:trackBuild").apply {
                     setReferenceCounted(false); acquire(3 * 60 * 60 * 1000L)
                 }
-            val sy = Synth(context.applicationContext)
-            synth = sy
-            val voice = sy.voiceKey
+            // ① 読み上げを3つまで同時に立ち上げ、別々の文を並行して作る。
+            //    2つめ以降は1つめと同じ声に固定する（声がそろわないと、使い回しと音の細かさがずれる＝⑩）。
+            //    立ち上がらない・同じ声にできない時は、立ち上がった数だけで作る。
+            val first = Synth(context.applicationContext, null)
+            synths.add(first)
+            val voice = first.voiceKey
+            for (k in 1 until SYNTH_WORKERS) {
+                try {
+                    val extra = Synth(context.applicationContext, voice)
+                    if (extra.voiceKey == voice) synths.add(extra) else extra.shutdown()
+                } catch (e: Exception) { break }
+            }
+            val pool = LinkedBlockingQueue<Synth>(synths)
+            val ex = Executors.newFixedThreadPool(synths.size)
+            synthExec = ex
+            val keepAhead = synths.size * 2 + 2
 
             fun submit(text: String, rate: Float, pitch: Float) {
                 units += 1
                 val key = cacheKey(voice, text, rate, pitch)
                 val idx = n++
-                acts.add(Act.Speak(synthExec.submit<Pcm?> {
+                acts.add(Act.Speak(ex.submit<Pcm?> {
                     val cf = File(cacheDir(), "$key.pcm")
                     if (cf.exists()) {
                         val hit = readCache(cf)
                         if (hit != null) { cacheHits.incrementAndGet(); return@submit hit }
                     }
                     val wav = File(wavDir, "u$idx.wav")
+                    val sy = pool.take()
                     val st = System.currentTimeMillis()
-                    val pcm = if (sy.toFile(text, rate, pitch, wav)) readWav(wav) else null
-                    synthMs.addAndGet(System.currentTimeMillis() - st)
+                    val pcm = try {
+                        if (sy.toFile(text, rate, pitch, wav)) readWav(wav) else null
+                    } finally {
+                        synthMs.addAndGet(System.currentTimeMillis() - st)
+                        pool.put(sy)
+                    }
                     wav.delete()
-                    if (pcm != null && pcm.samples.isNotEmpty()) writeCache(cf, pcm)
+                    // ⑦ 残す音は別のスレッドで書く（この読み上げのスレッドを待たせない）
+                    if (pcm != null && pcm.samples.isNotEmpty()) {
+                        try { cacheWriter.execute { writeCache(cf, pcm) } } catch (e: Exception) { }
+                    }
                     pcm
                 }))
             }
@@ -315,13 +344,21 @@ class AudioTrackPlugin : Plugin() {
                         if (text.isBlank()) continue
                         val rate = seg.optDouble("r", 1.0).toFloat().coerceIn(0.1f, 4f)
                         val pitch = seg.optDouble("p", 1.0).toFloat().coerceIn(0.1f, 4f)
+                        // ⑥ 問題番号・案内（束ごとに変わる文）は単独で作る。問題の中身と混ぜると、番号が変わるだけで使い回せなくなる
+                        if (seg.optBoolean("solo", false)) {
+                            flushText()
+                            submit(text, rate, pitch)
+                            drain(false, keepAhead)
+                            if (j.canceled) break
+                            continue
+                        }
                         if (bufText.isNotEmpty() && (rate != bufRate || pitch != bufPitch || bufText.length + text.length + 1 > maxLen)) flushText()
                         if (bufText.isEmpty()) { bufRate = rate; bufPitch = pitch }
                         bufText = StringBuilder(joinText(bufText.toString(), text))
                     }
                 }
-                // 読み上げを先に4つまで走らせ、その後ろの作り終えたものから変換する
-                drain(false, 4)
+                // 読み上げを先に走らせ、その後ろの作り終えたものから変換する
+                drain(false, keepAhead)
                 if (j.canceled) break
             }
             if (!j.canceled) { flushText(); drain(true, 0) }
@@ -336,7 +373,7 @@ class AudioTrackPlugin : Plugin() {
                 .put("bytes", out.length()).put("markers", markers).put("skipped", skipped)
                 .put("elapsedMs", System.currentTimeMillis() - t0).put("synthMs", synthMs.get())
                 .put("encodeMs", encodeMs).put("waitMs", waitMs)
-                .put("units", units).put("cacheHits", cacheHits.get())
+                .put("units", units).put("cacheHits", cacheHits.get()).put("workers", synths.size)
             // 画面（WebView）が途中で読み込み直されて結果を受け取れなかった時のため、できあがりの情報を横に残す
             try { File(dir, j.id + ".json").writeText(result.toString()) } catch (x: Exception) { }
             emit("trackBuilt", result)
@@ -350,9 +387,12 @@ class AudioTrackPlugin : Plugin() {
             emit("trackBuilt", result)
         } finally {
             acts.forEach { if (it is Act.Speak) it.fut.cancel(true) }
-            synthExec.shutdownNow()
-            try { synthExec.awaitTermination(5, TimeUnit.SECONDS) } catch (e: Exception) { }
-            try { synth?.shutdown() } catch (e: Exception) { }
+            synthExec?.shutdownNow()
+            try { synthExec?.awaitTermination(5, TimeUnit.SECONDS) } catch (e: Exception) { }
+            synths.forEach { try { it.shutdown() } catch (e: Exception) { } }
+            // 残す音の書き込みを終えてから、大きさの見直しをする
+            cacheWriter.shutdown()
+            try { cacheWriter.awaitTermination(20, TimeUnit.SECONDS) } catch (e: Exception) { }
             try { if (wl?.isHeld == true) wl.release() } catch (e: Exception) { }
             wavDir.listFiles()?.forEach { it.delete() }
             pruneCache()
@@ -361,7 +401,7 @@ class AudioTrackPlugin : Plugin() {
     }
 
     // 書き出し専用の読み上げ（再生用の NativeTtsPlugin とは別に持つ。再生中の読み上げを乱さないため）
-    private class Synth(ctx: Context) {
+    private class Synth(ctx: Context, fixedVoice: String?) {
         private val initLatch = CountDownLatch(1)
         private var ok = false
         private val tts: TextToSpeech
@@ -385,15 +425,17 @@ class AudioTrackPlugin : Plugin() {
                 shutdown()
                 throw Exception("日本語の読み上げデータがありません。端末の設定（ユーザー補助 → テキスト読み上げ）で入れてください")
             }
-            // 端末の中で読める日本語の声を使う（ネットの声は失敗しやすい）
+            // ③ 端末の中で読める日本語の声のうち「ふつうの品質」の声に固定する（高品質の声ほど作るのが重いため）。
+            //    ふつうの品質が無い端末は、いちばん近い品質の声。ネットの声は使わない（失敗しやすい）。
+            //    2つめ以降の読み上げは、1つめと同じ名前の声にそろえる。
             try {
-                val cur = tts.voice
-                if (cur == null || cur.isNetworkConnectionRequired) {
-                    tts.voices?.filter {
-                        it.locale.language == "ja" && !it.isNetworkConnectionRequired &&
-                            !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
-                    }?.maxByOrNull { it.quality }?.let { tts.voice = it }
-                }
+                val list = tts.voices?.filter {
+                    it.locale.language == "ja" && !it.isNetworkConnectionRequired &&
+                        !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                } ?: emptyList()
+                val pick = if (fixedVoice != null) list.firstOrNull { it.name == fixedVoice }
+                    else list.minWithOrNull(compareBy({ Math.abs(it.quality - Voice.QUALITY_NORMAL) }, { it.quality }))
+                if (pick != null) tts.voice = pick
             } catch (e: Exception) { }
             voiceKey = try { tts.voice?.name ?: "" } catch (e: Exception) { "" }
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -508,16 +550,16 @@ class AudioTrackPlugin : Plugin() {
 
         fun positionMs(): Long = samples * 1000 / rate
 
-        fun write(s: ShortArray) {
+        fun write(s: ShortArray, len: Int = s.size) {
             var off = 0
             var idle = 0
-            while (off < s.size) {
+            while (off < len) {
                 val idx = codec.dequeueInputBuffer(10000)
                 if (idx >= 0) {
                     val buf = codec.getInputBuffer(idx)!!
                     buf.clear()
                     buf.order(ByteOrder.LITTLE_ENDIAN)
-                    val n = minOf(s.size - off, buf.capacity() / 2)
+                    val n = minOf(len - off, buf.capacity() / 2)
                     buf.asShortBuffer().put(s, off, n)
                     codec.queueInputBuffer(idx, 0, n * 2, samples * 1_000_000 / rate, 0)
                     samples += n
@@ -530,10 +572,9 @@ class AudioTrackPlugin : Plugin() {
 
         fun silence(ms: Long) {
             var left = ms * rate / 1000
-            val zero = ShortArray(4096)
             while (left > 0) {
-                val n = minOf(left, zero.size.toLong()).toInt()
-                write(if (n == zero.size) zero else ShortArray(n))
+                val n = minOf(left, ZERO.size.toLong()).toInt()
+                write(ZERO, n)
                 left -= n
             }
         }

@@ -55,7 +55,9 @@ export function formatMB(bytes) {
 export function buildSummary(b) {
   if (!b) return '';
   const reuse = b.units > 0 ? `・使い回し${b.cacheHits}/${b.units}回` : '';
-  return `作るのに${formatDuration(b.elapsedMs)}（読み上げ${formatDuration(b.synthMs)}・変換${formatDuration(b.encodeMs)}${reuse}）`;
+  // 読み上げを並行して作った時は、合計の時間（全体の時間より長くなることがある）
+  const synth = b.workers > 1 ? `読み上げ${formatDuration(b.synthMs)}（${b.workers}本の合計）` : `読み上げ${formatDuration(b.synthMs)}`;
+  return `作るのに${formatDuration(b.elapsedMs)}（${synth}・変換${formatDuration(b.encodeMs)}${reuse}）`;
 }
 export function formatDuration(ms) {
   const s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
@@ -198,6 +200,7 @@ function acceptResult({ id, title, total }, r) {
       elapsedMs: r.elapsedMs || 0,
       synthMs: r.synthMs || 0,
       encodeMs: r.encodeMs || 0,
+      workers: r.workers || 1,
       units: r.units || 0,
       cacheHits: r.cacheHits || 0,
     } : null,
