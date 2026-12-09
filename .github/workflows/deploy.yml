@@ -188,9 +188,19 @@ jobs:
         run: npm run build
         working-directory: earpomo
 
+      # 速読・想起練習・速聴（Vite + React JSX）を /speed-study サブパスへビルドし、
+      # 同じ Pages 成果物に同梱する（既存アプリは維持したまま追加）。
+      - name: Install dependencies (速読・想起練習・速聴)
+        run: npm ci
+        working-directory: speed-study
+
+      - name: Build (速読・想起練習・速聴 / /speed-study)
+        run: npm run build
+        working-directory: speed-study
+
       - name: Assemble Pages output
         run: |
-          rm -rf dist/rirakuru dist/sleep-tracker dist/youtsu-navi dist/henkaku-note dist/ouro dist/kagami dist/shikaku-lab dist/maai dist/chou dist/kundalini dist/earpomo
+          rm -rf dist/rirakuru dist/sleep-tracker dist/youtsu-navi dist/henkaku-note dist/ouro dist/kagami dist/shikaku-lab dist/maai dist/chou dist/kundalini dist/earpomo dist/speed-study
           cp -r rirakuru-app/out dist/rirakuru
           cp -r sleep-tracker/dist dist/sleep-tracker
           cp -r youtsu-navi/dist dist/youtsu-navi
@@ -202,6 +212,7 @@ jobs:
           cp -r chou/dist dist/chou
           cp -r kundalini/dist dist/kundalini
           cp -r earpomo/dist dist/earpomo
+          cp -r speed-study/dist dist/speed-study
           touch dist/.nojekyll
 
       - name: Upload artifact
