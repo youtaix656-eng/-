@@ -15,6 +15,8 @@ on:
       per_file: { description: '1つのファイルに入れる問題数', default: '100' }
       speaker: { description: 'VOICEVOX の話者id', default: '2' }
       name: { description: 'ファイル名の頭', default: 'seiri_ox' }
+      random: { description: 'ランダムに選ぶ問題数（0なら from/count の順番どおり）', default: '0' }
+      repeat: { description: '1問を何回続けて読むか（1か2）', default: '1' }
 
 permissions:
   contents: write
@@ -40,15 +42,15 @@ jobs:
       - name: Make text
         run: |
           mkdir -p out
-          node scripts/audio/make-text.mjs out/text.json --prefix "${{ inputs.prefix }}" --subject "${{ inputs.subject }}" --from "${{ inputs.from }}" --count "${{ inputs.count }}"
+          node scripts/audio/make-text.mjs out/text.json --prefix "${{ inputs.prefix }}" --subject "${{ inputs.subject }}" --from "${{ inputs.from }}" --count "${{ inputs.count }}" --random "${{ inputs.random }}"
       - name: Synthesize
-        run: python3 -I scripts/audio/voicevox.py out/text.json out/mp3 --name "${{ inputs.name }}" --per-file "${{ inputs.per_file }}" --speaker "${{ inputs.speaker }}"
+        run: python3 -I scripts/audio/voicevox.py out/text.json out/mp3 --name "${{ inputs.name }}" --per-file "${{ inputs.per_file }}" --speaker "${{ inputs.speaker }}" --repeat "${{ inputs.repeat }}"
       - name: Publish to Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VOICE=$(curl -sf http://127.0.0.1:50021/speakers | python3 -c "import json,sys;sp=int(sys.argv[1]);print(next(s['name']+'（'+x['name']+'）' for s in json.load(sys.stdin) for x in s['styles'] if x['id']==sp))" "${{ inputs.speaker }}")
-          TAG="audio-${{ inputs.name }}-${{ inputs.from }}-${{ inputs.count }}"
+          TAG="audio-${{ inputs.name }}-${{ inputs.from }}-${{ inputs.count }}-r${{ inputs.random }}-x${{ inputs.repeat }}-${{ github.run_number }}"
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           {
             echo "ダウンロード用の音声（MP3・48kHz・192kbps・音量をそろえたもの）。"

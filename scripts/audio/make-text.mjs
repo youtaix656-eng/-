@@ -29,19 +29,33 @@ const num = (id) => Number(String(id).replace(/^\D*-?/, '').replace(/\D.*$/, '')
 let list = [...all.values()].filter((q) => (!prefix || q.id.startsWith(prefix)) && (!subject || q.subject === subject));
 if (prefix) list.sort((a, b) => num(a.id.slice(prefix.length)) - num(b.id.slice(prefix.length)));
 const from = Number(opt('from', '1'));
-list = list.slice(from - 1, from - 1 + Number(opt('count', String(list.length))));
+// --random 60：対象の中から重ならないように60問をランダムに選ぶ（--seed で同じ選び方を再現できる）。
+// 選んだ問題は1問目から番号を振り直し、_index.txt に元の問題idを残す。
+const randomN = Number(opt('random', '0'));
+const seed = Number(opt('seed', String(Date.now() % 1e9)));
+if (randomN > 0) {
+  let x = seed >>> 0 || 1;
+  const rnd = () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; };
+  const a = list.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  list = a.slice(0, randomN);
+} else {
+  list = list.slice(from - 1, from - 1 + Number(opt('count', String(list.length))));
+}
+const startNo = randomN > 0 ? 1 : from;
 
 const speak = (t) => toSpeechText(String(t || ''), dict);
 // 読みの辞書で かなに直した言葉（voicevox.py が1語として辞書に入れ、途中で区切って読まないようにする）
 const words = new Map();
 const noteWords = (t) => { for (const { reading } of termsWithReading(String(t || ''), dict, 1e9)) if (reading) words.set(reading, true); };
 const items = list.map((q, i) => {
-  const n = from + i;
+  const n = startNo + i;
   const notes = homophoneNotesFor(q, dict, HOMOPHONE_KANJI_HINTS);
   const ox = q.type === 'ox';
-  let front = `${n}問目。${ox ? 'まるばつ問題' : '問題'}。${q.question}`;
-  if (!/[。？?]$/.test(front)) front += '。';
-  if (!ox && Array.isArray(q.choices)) q.choices.forEach((c, k) => { front += `${k + 1}番、${c}。`; });
+  let body = `${ox ? 'まるばつ問題' : '問題'}。${q.question}`;
+  if (!/[。？?]$/.test(body)) body += '。';
+  if (!ox && Array.isArray(q.choices)) q.choices.forEach((c, k) => { body += `${k + 1}番、${c}。`; });
+  const front = `${n}問目。${body}`;
   const correct = !ox && Array.isArray(q.choices) ? q.choices[q.answer] : '';
   let back = ox ? (q.answer === 0 ? '正解は、まる。正しい文です。' : '正解は、ばつ。誤りの文です。') : `正解は、${q.answer + 1}番、${correct}。`;
   if (q.explanation) back += `解説。${q.explanation}`;
@@ -51,10 +65,13 @@ const items = list.map((q, i) => {
     // 区別の言い方は、読みを直す前の文（漢字のまま）に入れる（読みを直すと同じ読みのかなになり、見分けられない）
     q: speak(appendHomophoneNotes(front, notes, new Set(), dict)),
     a: speak(appendHomophoneNotes(back, notes, new Set(), dict)),
+    // 2回続けて読む時の2回目は、問題番号を言わない（アプリの「2回続けて次へ」と同じ）
+    q2: speak(appendHomophoneNotes(body, notes, new Set(), dict)),
     homophones: [...notes.keys()],
   };
 });
 // アクセントを確かめた言葉だけ、synth.py がユーザー辞書に入れる（推定しない）
 const accents = Object.entries(HOMOPHONE_WORDS).filter(([, v]) => Number.isInteger(v.accent)).map(([w, v]) => ({ word: w, reading: v.reading, accent: v.accent }));
-fs.writeFileSync(out, JSON.stringify({ items, accents, words: [...words.keys()] }));
+fs.writeFileSync(out, JSON.stringify({ items, accents, words: [...words.keys()], seed: randomN > 0 ? seed : null }));
+if (randomN > 0) console.log(`ランダムに${items.length}問を選びました（seed ${seed}）`);
 console.log(`${items.length}問（同じ読みの区別あり：${items.filter((x) => x.homophones.length).length}問）`);

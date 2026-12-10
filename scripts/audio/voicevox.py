@@ -23,10 +23,12 @@ ap.add_argument('src'); ap.add_argument('outdir')
 ap.add_argument('--name', default='audio'); ap.add_argument('--per-file', type=int, default=100)
 ap.add_argument('--speaker', type=int, default=2); ap.add_argument('--bitrate', default='192k')
 ap.add_argument('--host', default='http://127.0.0.1:50021')
+ap.add_argument('--repeat', type=int, default=1)  # 2＝1問を最後まで読んだあと「2回目。」と言ってもう一度読む
 a = ap.parse_args()
 
 SR = 48000
 SENT_GAP, THINK_GAP, NEXT_GAP = 0.45, 3.0, 1.5   # 文と文・問題と正解の間（考える間）・次の問題まで（秒）
+REPEAT_THINK, REPEAT_JOIN = 2.0, 0.8   # 2回目の考える間・1回目と2回目のあいだ（アプリの2回目は考える間が最大2秒）
 os.makedirs(a.outdir, exist_ok=True)
 data = json.load(open(a.src, encoding='utf-8'))
 items = data['items']
@@ -124,7 +126,12 @@ for start in range(0, len(items), a.per_file):
     with open(raw, 'wb') as f:
         for it in chunk:
             index.append((it['n'], t, it['raw'], it['ans']))
-            for seg in (say(it['q']), sil(THINK_GAP), say(it['a']), sil(NEXT_GAP)):
+            ans = say(it['a'])
+            segs = [say(it['q']), sil(THINK_GAP), ans]
+            for k in range(2, a.repeat + 1):
+                segs += [sil(REPEAT_JOIN), say(f"{k}回目。" + it.get('q2', it['q'])), sil(REPEAT_THINK), ans]
+            segs.append(sil(NEXT_GAP))
+            for seg in segs:
                 f.write(seg); t += len(seg) / 2 / SR
             if it['n'] % 10 == 0: print(f"  {it['n']}問目まで（{(time.time() - t0) / 60:.1f}分経過）", flush=True)
     before = encode(raw, stem + '.mp3')
@@ -132,6 +139,7 @@ for start in range(0, len(items), a.per_file):
     with open(stem + '_index.txt', 'w', encoding='utf-8') as f:
         for n, s, q, ans in index:
             f.write(f'{int(s // 3600)}:{int(s % 3600 // 60):02d}:{int(s % 60):02d}  {n}問目 [{ans}] {q}\n')
+        if data.get('seed') is not None: f.write(f"（ランダムに選んだ問題。元の問題idは上の順に {', '.join(it['id'] for it in chunk)}）\n")
     mb = os.path.getsize(stem + '.mp3') / 1e6
     summary.append(f'{os.path.basename(stem)}.mp3  {lo}〜{hi}問目  {t / 60:.1f}分  {mb:.1f}MB（そろえる前 {before} LUFS）')
     print(summary[-1], flush=True)
