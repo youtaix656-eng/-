@@ -22,6 +22,8 @@ on:
       - 'earpomo/**'
       - 'speed-study/**'
       - '**/*.md'
+      - 'scripts/audio/**'
+      - '.github/workflows/audio-voicevox.yml'
   workflow_dispatch: {}
 
 permissions:

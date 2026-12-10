@@ -1,0 +1,59 @@
+name: Make audio (VOICEVOX)
+
+# ダウンロード用の音声（MP3）を VOICEVOX の声で作り、Releases に置く（2026-12-10）。
+# 手で動かすだけ（Actions の画面の「Run workflow」）。アプリ本体のビルド・公開とは別。
+# 読み上げ文は scripts/audio/make-text.mjs（同じ読みの言葉の区別を必ず通す）、
+# 読み上げと音量の調整は scripts/audio/voicevox.py。
+
+on:
+  workflow_dispatch:
+    inputs:
+      prefix: { description: '問題idの頭（例 seiri-ox-）', default: 'seiri-ox-' }
+      subject: { description: '科目名（空なら科目で絞らない）', default: '' }
+      from: { description: '何問目から', default: '1' }
+      count: { description: '何問', default: '300' }
+      per_file: { description: '1つのファイルに入れる問題数', default: '100' }
+      speaker: { description: 'VOICEVOX の話者id', default: '2' }
+      name: { description: 'ファイル名の頭', default: 'seiri_ox' }
+
+permissions:
+  contents: write
+
+concurrency:
+  group: audio-voicevox
+  cancel-in-progress: false
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Start VOICEVOX engine
+        run: |
+          docker run -d --name vv -p 127.0.0.1:50021:50021 -e VV_CPU_NUM_THREADS=4 voicevox/voicevox_engine:cpu-latest
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          for i in $(seq 1 120); do curl -sf http://127.0.0.1:50021/version && break; sleep 3; done
+          echo; curl -sf http://127.0.0.1:50021/speakers | python3 -c "import json,sys;[print(s['name'],x['name'],x['id']) for s in json.load(sys.stdin) for x in s['styles']]" | head -80
+      - name: Make text
+        run: |
+          mkdir -p out
+          node scripts/audio/make-text.mjs out/text.json --prefix "${{ inputs.prefix }}" --subject "${{ inputs.subject }}" --from "${{ inputs.from }}" --count "${{ inputs.count }}"
+      - name: Synthesize
+        run: python3 -I scripts/audio/voicevox.py out/text.json out/mp3 --name "${{ inputs.name }}" --per-file "${{ inputs.per_file }}" --speaker "${{ inputs.speaker }}"
+      - name: Publish to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VOICE=$(curl -sf http://127.0.0.1:50021/speakers | python3 -c "import json,sys;sp=int(sys.argv[1]);print(next(s['name']+'（'+x['name']+'）' for s in json.load(sys.stdin) for x in s['styles'] if x['id']==sp))" "${{ inputs.speaker }}")
+          TAG="audio-${{ inputs.name }}-${{ inputs.from }}-${{ inputs.count }}"
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          {
+            echo "ダウンロード用の音声（MP3・48kHz・192kbps・音量をそろえたもの）。"
+            echo "声：VOICEVOX:${VOICE}（声ごとの利用規約に従ってください）"
+            echo; echo '```'; cat out/mp3/summary.txt; echo '```'
+            echo "各問題の始まる時刻と正解は _index.txt に入っています。"
+          } > notes.md
+          gh release create "$TAG" out/mp3/* --target "${{ github.sha }}" --title "音声 ${{ inputs.name }} ${{ inputs.from }}〜（${{ inputs.count }}問・VOICEVOX）" --notes-file notes.md

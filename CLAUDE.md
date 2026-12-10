@@ -7051,3 +7051,16 @@ deck「生理学 ○×（第1〜2章の範囲・自作）」）。**本の問題
 - **CI の「Validate content & build」が12/5から毎回6時間止まって取り消されていた件を直した（2026-12-10）**：`scripts/e2e-smoke.mjs` は
   テスト自体は成功していたが、`npx vite preview` を止めても中の vite が残り、スクリプトが終わらなかった。プロセスグループごと止め、
   成功時も `process.exit(0)` する。
+
+## ダウンロード用の音声を VOICEVOX で作る（2026-12-10・ユーザー指定 2・5・6・7・9、品質を重視）
+- **`.github/workflows/audio-voicevox.yml`（手で動かすだけ）**：GitHub Actions の中で VOICEVOX エンジン（docker の
+  `voicevox/voicevox_engine:cpu-latest`）を立て、`scripts/audio/make-text.mjs`（同じ読みの言葉の区別を必ず通す）→
+  `scripts/audio/voicevox.py` で MP3 を作り、Releases（タグ `audio-<name>-<from>-<count>`）に置く。
+  この環境からは VOICEVOX の配布元（GitHub の Releases・Hugging Face）へつながらないので、作るのは Actions の中だけ。
+  Android のビルドは `scripts/audio/**` とこのワークフローの変更では動かさない（paths-ignore）。
+- voicevox.py の工夫：②VOICEVOX の声（話者は入力 `speaker`、既定2。**声ごとに利用規約があり「VOICEVOX:声の名前」の表記が要る**）／
+  ⑤読みの辞書でかなに直した言葉を1語として VOICEVOX の辞書に入れる（区切りの崩れを防ぐ。アクセントは HOMOPHONE_WORDS の
+  確かめた値があればそれ、無ければ VOICEVOX がその言葉1語で推定した値＝**確かめた値ではない**。3モーラ未満は入れない）／
+  ⑥ffmpeg の loudnorm を2回通して -16 LUFS・最大 -1.5 dBTP にそろえる／⑦48kHz・192kbps／⑨文ごとに読み、文の間0.45秒・
+  考える間3秒・次の問題まで1.5秒、読点の間は pauseLengthScale 1.15。数字（秒・LUFS）はこのアプリで決めた目安。
+- 前の Open JTalk 版（`scripts/audio/synth.py`）は残してある（この環境で手早く作る時用）。
