@@ -30,9 +30,16 @@ function waitForServer(url, timeoutMs = 20000) {
 const SCREENS = ['一問一答', '模擬試験', '設定・問題データ管理', '機種変更ガイド', '復習', '音声学習'];
 
 async function main() {
+  // npx の下で動く vite は、npx を止めても残る。残ると、このスクリプトが成功しても終わらず、
+  // CI の「Validate content & build」が6時間止まったままになっていた（2026-12-05〜12-10）。
+  // 自分のプロセスグループで起動して、グループごと止める。
   const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-    stdio: 'pipe',
+    stdio: 'ignore',
+    detached: true,
   });
+  const stopServer = () => {
+    try { process.kill(-server.pid, 'SIGTERM'); } catch (e) { try { server.kill(); } catch (e2) { /* noop */ } }
+  };
   let failed = false;
   try {
     await waitForServer(BASE_URL);
@@ -110,7 +117,7 @@ async function main() {
 
     await browser.close();
   } finally {
-    server.kill();
+    stopServer();
   }
 
   if (failed) {
@@ -118,6 +125,7 @@ async function main() {
     process.exit(1);
   }
   console.log('\n✓ E2Eスモークテスト成功');
+  process.exit(0);
 }
 
 main().catch((e) => {
