@@ -10,6 +10,7 @@ import { SUBJECT_TAG_NAMES } from '../data/examScope.js';
 import { useMindmapData } from '../lib/mindmapDataLoader.js';
 import { buildKanaIndex, foldKana, TERM_READINGS, numberToKana } from '../lib/yomi.js';
 import { useSpeechText } from '../lib/speechTextLoader.js';
+import { homophoneNotesFor, appendHomophoneNotes } from '../lib/homophoneNotes.js';
 
 const SpeechStyleCard = lazy(() => import('./SpeechStyleCard.jsx'));
 const RecStudyCard = lazy(() => import('./RecStudyCard.jsx'));
@@ -1146,6 +1147,18 @@ export default function AudioMode({
     () => (st && keiketsuCards ? st.buildHomophoneInfo(keiketsuCards, st.HOMOPHONE_KANJI_HINTS) : null),
     [st, keiketsuCards]
   );
+  // 音声ファイルを作っている間だけ true（makeTrackRequest が読み上げの手順を作り直す時）。
+  // 同じ読みの言葉の区別（2026-12-10・ユーザー指定）は、音声ファイルの中身に必ず入れる。
+  const trackModeRef = useRef(false);
+  // 1問の中に同じ読みの言葉が2つ以上ある時だけ、読んだあとに区別の言い方を足す（lib/homophoneNotes.js）
+  const withTrackHomophones = (text, q, said) => {
+    if (!trackModeRef.current || !q || !text) return text;
+    const notes = homophoneNotesFor(q, readingDict, (st && st.HOMOPHONE_KANJI_HINTS) || {});
+    if (!notes.size) return text;
+    // 区別の言い方を添えた言葉には、場所・意味の説明を重ねない（言葉と区別の言い方が離れて、どれの説明か分からなくなる）
+    notes.forEach((_, w) => glossSeenRef.current.add(w));
+    return appendHomophoneNotes(text, notes, said, readingDict);
+  };
   // 添える言葉の一覧（意味・作用・場所など）。種類ごとに設定で切れる
   const glossOpts = ['glossMeaning', 'acuLocation', 'acuDaily', 'acuPress', 'muscleAction', 'planeWords', 'unknownWords', 'shapeWords', 'colorWords', 'painWords', 'pulseWords']
     .map((k) => (speechStyle[k] ? '1' : '0')).join('');
@@ -1618,14 +1631,17 @@ export default function AudioMode({
       if (glossMap && (answerish || speechStyle.glossInQuestion)) t = G.addMeanings(t, glossMap, { seen: ctx.seen || new Set(), cap: 2 });
       if (speechStyle.listCount) t = G.countLists(t);
     }
-    if (homophoneInfo) {
+    // 音声ファイルでは、同じ読みの区別は「1問の中に2つ以上ある時だけ」（withTrackHomophones）に決めたので、
+    // それ以外の聞き分けの添え（経穴の字・同じ読みの用語の意味・聞き間違えやすい言葉）は足さない（2026-12-10・ユーザー指定）
+    const trackMode = trackModeRef.current;
+    if (homophoneInfo && !trackMode) {
       t = st.annotateHomophones(t, homophoneInfo, {
         meridian: !!speechStyle.homophoneMeridian, kanji: !!speechStyle.homophoneKanji, location: !!speechStyle.homophoneLocation,
       });
     }
     // 経穴以外の同じ読みの用語（正気・精気・清気など）にも、聞き分けの意味を添える
-    if (rec.glossHomophone !== false && st.annotateGlossHomophones) t = st.annotateGlossHomophones(t, st.TOYO_HOMOPHONE_NOTES);
-    if (G && speechStyle.hearCaution) t = G.hearCautions(t, (st.glossData || {}).HEAR_CAUTIONS);
+    if (!trackMode && rec.glossHomophone !== false && st.annotateGlossHomophones) t = st.annotateGlossHomophones(t, st.TOYO_HOMOPHONE_NOTES);
+    if (G && speechStyle.hearCaution && !trackMode) t = G.hearCautions(t, (st.glossData || {}).HEAR_CAUTIONS);
     if (speechStyle.bodyWords) t = st.addBodyWords(t);
     if (G && speechStyle.chunkNames) t = G.chunkLongNames(t);
     // 誤読の対策がオフの時は、今までどおり本人の手動補正だけをかける
@@ -1750,9 +1766,9 @@ export default function AudioMode({
       if (carelessCaution(cq)) t = `${carelessCaution(cq)}${t}`;
       if (cq.type !== 'ox') sc2.choices.forEach((c, i) => { t += `${i + 1}番、${choiceSpoken(c)}。`; });
       else t += '正しいか、誤りか。';
-      steps.push({ phase: Q, say: t });
+      steps.push({ phase: Q, say: withTrackHomophones(t, cq, new Set()) });
       steps.push({ phase: G, waitGap: (gapByAnswer && answerGapSec(cq)) || true });
-      steps.push({ phase: A, say: answerTextFor(cq, sc2.choices, sc2.answerIdx) });
+      steps.push({ phase: A, say: withTrackHomophones(answerTextFor(cq, sc2.choices, sc2.answerIdx), cq, new Set()) });
       steps.push({ waitNextGap: true });
       return steps;
     }
@@ -1803,12 +1819,14 @@ export default function AudioMode({
     }
     // 盲目の受験生からの改善提案#27：倍速にしていても、まだ解いたことが無い新しい問題の
     // 問題文だけは等速以下に戻す（既定オフ。audioEngine.jsのstep.rateで1ステップだけ上書き）。
+    // 音声ファイル：同じ読みの言葉が2つ以上ある問題は、読んだあとに区別の言い方（問題の段でも言う）
+    frontText = withTrackHomophones(frontText, q, new Set());
     front.push({ phase: Q, say: frontText, rate: (newSlowdownOn && !answeredIds.has(q.id)) ? Math.min(1, rate) : undefined });
     // 裏（答え）
     const back = [];
     // 対策案29：まだ解いたことの無い問題は、問題文だけでなく解答・解説もゆっくり読む
     const slowNew = newSlowdownOn && !answeredIds.has(q.id) ? Math.min(1, rate) : undefined;
-    back.push({ phase: A, say: (scFront ? answerTextFor(q, scFront.choices, scFront.answerIdx) : answerText(q)) || '答えは画面でご確認ください。', rate: slowNew });
+    back.push({ phase: A, say: withTrackHomophones((scFront ? answerTextFor(q, scFront.choices, scFront.answerIdx) : answerText(q)) || '答えは画面でご確認ください。', q, new Set()), rate: slowNew });
     // 一問一答は答えを2回（数字が入る答えは3回）。記憶定着モードは自分で「もう一度」を読むので重ねない
     {
       const sa = q.type !== 'ox' ? shortAnswer(q) : '';
@@ -2040,8 +2058,7 @@ export default function AudioMode({
   };
 
   // 再生計画（steps＝読み上げ手順, display＝画面表示用にそのままの item）
-  const builtPlan = useMemo(
-    () => {
+  const buildPlanSteps = () => {
       glossSeenRef.current = new Set();
       let qn = 0;
       let seenNo = new Map();
@@ -2059,7 +2076,9 @@ export default function AudioMode({
         const display = no ? { ...item, qNo: no } : item;
         return { steps: withRepeat(withQNo(buildSteps(item, i > 0 ? plan[i - 1] : null), item, no), item), display };
       });
-    },
+  };
+  const builtPlan = useMemo(
+    () => buildPlanSteps(),
     [plan, readSubject, readHint, reverse, readSide, readChoices, recallMode, skipQuestionText, shuffleChoicesOn, kwMeta, links, settings.pronunciationFixes, outputModeOn, keywordEmphasisOn, newSlowdownOn, answeredIds, rate, settings.audioRec, voices, settings.voiceURI, settings.speechPitch, firstLetterOnly, storyPauseOn, whyOnAnswerOn, ifThenOn, voiceAnswerOn, pureRecallOn, adaptiveGapOn, keiketsuRecallOn, gap, settings.audioSpeech, readingDict, mindmapData, st, homophoneInfo, settings.audioFastAnswerSlow, settings.audioFastSentencePause, readTimes, readExplanation, glossMap, readQNo, gapByAnswer] // eslint-disable-line react-hooks/exhaustive-deps
   );
   // 構成が同じなら（画面を離れて戻ってきた等）再生位置を保つための署名。
@@ -2483,13 +2502,17 @@ export default function AudioMode({
     return q > 0 ? q : builtPlan.filter((b) => !TRACK_INFO_KINDS.has(b.display?.kind)).length;
   })();
   const makeTrackRequest = () => {
-    const useItems = !builtPlan.some((b) => b.display?.qNo);
+    // 音声ファイル用に読み上げの手順を作り直す（同じ読みの言葉の区別を入れるため。画面で聞く時の手順は変えない）
+    let trackPlan;
+    trackModeRef.current = true;
+    try { trackPlan = buildPlanSteps(); } finally { trackModeRef.current = false; }
+    const useItems = !trackPlan.some((b) => b.display?.qNo);
     const qTotal = trackCount;
-    if (builtPlan.length === 0 || qTotal === 0) return { error: '読み上げる問題がありません' };
+    if (trackPlan.length === 0 || qTotal === 0) return { error: '読み上げる問題がありません' };
     const segments = [];
     let markers = 0;
     let itemNo = 0;
-    builtPlan.forEach((b) => {
+    trackPlan.forEach((b) => {
       const steps = (b.steps || []).map((st) => (st && st.waitManual ? { ...st, waitManual: undefined, waitGap: st.waitGap || true } : st));
       if (useItems && !TRACK_INFO_KINDS.has(b.display?.kind)) itemNo += 1;
       const no = trackNoOf(b, itemNo, useItems);

@@ -163,6 +163,7 @@ export default function AudioTracksCard({ makeRequest, questionCount = 0, rate =
         いま選んでいる束（件数チップの10・20・60・300・900問など）を、端末の読み上げで1つの音声ファイルにします。
         今の速さ・間・読み方のまま入ります。作ったあとは、画面を消しても・電波が無くても、何度でも聞けます。
         一度作った文の音は端末に残して使い回すので、同じ問題をもう一度作る時は速くなります（速さを変えると作り直しになります）。声は作るのが軽い「ふつうの品質」の声に固定し、考える間は3秒にそろえます。
+        1問の中（問題文・選択肢）に同じ読みで字の違う言葉が2つ以上ある時は、その言葉のすぐあとに区別の言い方を入れます（例：少海、すくないうみのしょうかい）。
       </p>
       {!building && (
         <button type="button" className="btn primary block" disabled={questionCount === 0 || tooMany} onClick={make}>
