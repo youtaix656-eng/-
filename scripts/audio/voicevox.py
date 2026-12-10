@@ -103,7 +103,10 @@ def encode(raw_path, out_path):
     target = 'I=-16:TP=-1.5:LRA=11'
     r = subprocess.run(base + ['-af', f'loudnorm={target}:print_format=json', '-f', 'null', '-'],
                        capture_output=True, text=True, check=True)
-    m = json.loads(r.stderr[r.stderr.rindex('{'):])
+    # 測った値の JSON だけを取り出す（ffmpeg の版によって後ろに別の行が続くため）
+    blocks = re.findall(r'\{[^{}]*"input_i"[^{}]*\}', r.stderr)
+    if not blocks: raise RuntimeError('loudnorm の測定結果が読めませんでした:\n' + r.stderr[-800:])
+    m = json.loads(blocks[-1])
     meas = (f"measured_I={m['input_i']}:measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}:"
             f"measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true")
     subprocess.run(base + ['-af', f'loudnorm={target}:{meas},aresample={SR}', '-ar', str(SR), '-ac', '1',
