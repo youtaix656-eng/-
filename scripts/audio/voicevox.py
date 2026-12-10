@@ -24,11 +24,13 @@ ap.add_argument('--name', default='audio'); ap.add_argument('--per-file', type=i
 ap.add_argument('--speaker', type=int, default=2); ap.add_argument('--bitrate', default='192k')
 ap.add_argument('--host', default='http://127.0.0.1:50021')
 ap.add_argument('--repeat', type=int, default=1)  # 2＝1問を最後まで読んだあと「2回目。」と言ってもう一度読む
+ap.add_argument('--block', type=int, default=0)   # 10・20など＝その問題数をひとかたまりで2回くり返す（1-10▶1-10▶11-20▶11-20）
 a = ap.parse_args()
 
 SR = 48000
 SENT_GAP, THINK_GAP, NEXT_GAP = 0.45, 3.0, 1.5   # 文と文・問題と正解の間（考える間）・次の問題まで（秒）
 REPEAT_THINK, REPEAT_JOIN = 2.0, 0.8   # 2回目の考える間・1回目と2回目のあいだ（アプリの2回目は考える間が最大2秒）
+BLOCK_THINK2, BLOCK_TURN = 1.5, 4.5     # かたまりで2回くり返す時：2回目の考える間・かたまりの変わり目（合図のあと）
 os.makedirs(a.outdir, exist_ok=True)
 data = json.load(open(a.src, encoding='utf-8'))
 items = data['items']
@@ -92,6 +94,18 @@ def synth(text):
 
 sil = lambda s: b'\x00\x00' * int(SR * s)
 
+def chime():
+    """かたまりの変わり目の合図（高い音2つ。その場で作る）"""
+    import math, struct
+    out = bytearray()
+    for f in (880, 1320):
+        n = int(SR * 0.18)
+        for i in range(n):
+            env = min(1.0, i / (SR * 0.01)) * (1 - i / n) ** 2
+            out += struct.pack('<h', int(9000 * env * math.sin(2 * math.pi * f * i / SR)))
+        out += sil(0.06)
+    return bytes(out)
+
 def say(text):
     pcm = bytearray()
     for i, s in enumerate(sentences(text)):
@@ -124,21 +138,43 @@ for start in range(0, len(items), a.per_file):
     raw = stem + '.raw'
     index, t = [], 0.0
     with open(raw, 'wb') as f:
-        for it in chunk:
-            index.append((it['n'], t, it['raw'], it['ans']))
-            ans = say(it['a'])
-            segs = [say(it['q']), sil(THINK_GAP), ans]
-            for k in range(2, a.repeat + 1):
-                segs += [sil(REPEAT_JOIN), say(f"{k}回目。" + it.get('q2', it['q'])), sil(REPEAT_THINK), ans]
-            segs.append(sil(NEXT_GAP))
-            for seg in segs:
-                f.write(seg); t += len(seg) / 2 / SR
-            if it['n'] % 10 == 0: print(f"  {it['n']}問目まで（{(time.time() - t0) / 60:.1f}分経過）", flush=True)
+        def put(seg):
+            nonlocal_t[0] += len(seg) / 2 / SR; f.write(seg)
+        nonlocal_t = [0.0]
+        if a.block > 0:
+            # かたまりで2回くり返す：1-10（1回目）▶ 1-10（2回目）▶ 11-20（1回目）▶ 11-20（2回目）…
+            for b0 in range(0, len(chunk), a.block):
+                blk = chunk[b0:b0 + a.block]
+                bl, bh = blk[0]['n'], blk[-1]['n']
+                rows = []
+                for k in range(1, max(2, a.repeat) + 1):
+                    put(chime()); put(sil(0.4))
+                    put(say(f"{bl}問目から{bh}問目、{k}回目。")); put(sil(1.2))
+                    for j, it in enumerate(blk):
+                        if k == 1: rows.append([it, nonlocal_t[0], None])
+                        else: rows[j][2] = nonlocal_t[0]
+                        put(say(it['q'])); put(sil(THINK_GAP if k == 1 else BLOCK_THINK2))
+                        put(say(it['a'])); put(sil(NEXT_GAP))
+                    put(sil(BLOCK_TURN))
+                    print(f"  {bh}問目まで {k}回目（{(time.time() - t0) / 60:.1f}分経過）", flush=True)
+                for it, s1, s2 in rows: index.append((it['n'], s1, it['raw'], it['ans'], s2))
+        else:
+            for it in chunk:
+                index.append((it['n'], nonlocal_t[0], it['raw'], it['ans'], None))
+                ans = say(it['a'])
+                segs = [say(it['q']), sil(THINK_GAP), ans]
+                for k in range(2, a.repeat + 1):
+                    segs += [sil(REPEAT_JOIN), say(f"{k}回目。" + it.get('q2', it['q'])), sil(REPEAT_THINK), ans]
+                segs.append(sil(NEXT_GAP))
+                for seg in segs: put(seg)
+                if it['n'] % 10 == 0: print(f"  {it['n']}問目まで（{(time.time() - t0) / 60:.1f}分経過）", flush=True)
+    t = nonlocal_t[0]
     before = encode(raw, stem + '.mp3')
     os.remove(raw)
     with open(stem + '_index.txt', 'w', encoding='utf-8') as f:
-        for n, s, q, ans in index:
-            f.write(f'{int(s // 3600)}:{int(s % 3600 // 60):02d}:{int(s % 60):02d}  {n}問目 [{ans}] {q}\n')
+        hms = lambda s: f'{int(s // 3600)}:{int(s % 3600 // 60):02d}:{int(s % 60):02d}'
+        for n, s, q, ans, s2 in index:
+            f.write(f'{hms(s)}' + (f'（2回目 {hms(s2)}）' if s2 is not None else '') + f'  {n}問目 [{ans}] {q}\n')
         if data.get('seed') is not None: f.write(f"（ランダムに選んだ問題。元の問題idは上の順に {', '.join(it['id'] for it in chunk)}）\n")
     mb = os.path.getsize(stem + '.mp3') / 1e6
     summary.append(f'{os.path.basename(stem)}.mp3  {lo}〜{hi}問目  {t / 60:.1f}分  {mb:.1f}MB（そろえる前 {before} LUFS）')
