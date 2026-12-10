@@ -31,6 +31,10 @@ SR = 48000
 SENT_GAP, THINK_GAP, NEXT_GAP = 0.45, 3.0, 1.5   # 文と文・問題と正解の間（考える間）・次の問題まで（秒）
 REPEAT_THINK, REPEAT_JOIN = 2.0, 0.8   # 2回目の考える間・1回目と2回目のあいだ（アプリの2回目は考える間が最大2秒）
 BLOCK_THINK2, BLOCK_TURN = 1.5, 4.5     # かたまりで2回くり返す時：2回目の考える間・かたまりの変わり目（合図のあと）
+if a.block > 0 and a.per_file % a.block:
+    # ファイルの途中でかたまりが切れないように、1ファイルの問題数をかたまりの倍数へそろえる
+    a.per_file = max(a.block, a.per_file // a.block * a.block)
+    print(f'1つのファイルに入れる問題数を {a.per_file} にしました（{a.block}問ずつのかたまりで割り切れるように）')
 os.makedirs(a.outdir, exist_ok=True)
 data = json.load(open(a.src, encoding='utf-8'))
 items = data['items']
@@ -147,15 +151,19 @@ for start in range(0, len(items), a.per_file):
                 blk = chunk[b0:b0 + a.block]
                 bl, bh = blk[0]['n'], blk[-1]['n']
                 rows = []
+                # 2回目は同じ文なので、1回目に作った音を使い回す（読み上げを2回作らない＝作る時間が約半分）
+                memo = {}
+                said = lambda text: memo[text] if text in memo else memo.setdefault(text, say(text))
+                last_block = b0 + a.block >= len(chunk)
                 for k in range(1, max(2, a.repeat) + 1):
                     put(chime()); put(sil(0.4))
                     put(say(f"{bl}問目から{bh}問目、{k}回目。")); put(sil(1.2))
                     for j, it in enumerate(blk):
                         if k == 1: rows.append([it, nonlocal_t[0], None])
                         else: rows[j][2] = nonlocal_t[0]
-                        put(say(it['q'])); put(sil(THINK_GAP if k == 1 else BLOCK_THINK2))
-                        put(say(it['a'])); put(sil(NEXT_GAP))
-                    put(sil(BLOCK_TURN))
+                        put(said(it['q'])); put(sil(THINK_GAP if k == 1 else BLOCK_THINK2))
+                        put(said(it['a'])); put(sil(NEXT_GAP))
+                    if not (last_block and k == max(2, a.repeat)): put(sil(BLOCK_TURN))  # ファイルの最後に長い無音を残さない
                     print(f"  {bh}問目まで {k}回目（{(time.time() - t0) / 60:.1f}分経過）", flush=True)
                 for it, s1, s2 in rows: index.append((it['n'], s1, it['raw'], it['ans'], s2))
         else:
