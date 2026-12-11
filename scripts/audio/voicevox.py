@@ -24,13 +24,14 @@ ap.add_argument('--name', default='audio'); ap.add_argument('--per-file', type=i
 ap.add_argument('--speaker', type=int, default=2); ap.add_argument('--bitrate', default='192k')
 ap.add_argument('--host', default='http://127.0.0.1:50021')
 ap.add_argument('--repeat', type=int, default=1)  # 2＝1問を最後まで読んだあと「2回目。」と言ってもう一度読む
+ap.add_argument('--speed', type=float, default=1.5)  # 話す速さ（ユーザー指定・2026-12-11：1.5倍に固定）
 ap.add_argument('--block', type=int, default=0)   # 10・20など＝その問題数をひとかたまりで2回くり返す（1-10▶1-10▶11-20▶11-20）
 a = ap.parse_args()
 
 SR = 48000
-SENT_GAP, THINK_GAP, NEXT_GAP = 0.45, 3.0, 1.5   # 文と文・問題と正解の間（考える間）・次の問題まで（秒）
-REPEAT_THINK, REPEAT_JOIN = 2.0, 0.8   # 2回目の考える間・1回目と2回目のあいだ（アプリの2回目は考える間が最大2秒）
-BLOCK_THINK2, BLOCK_TURN = 1.5, 4.5     # かたまりで2回くり返す時：2回目の考える間・かたまりの変わり目（合図のあと）
+SENT_GAP, THINK_GAP, NEXT_GAP = 0.45, 3.0, 1.5   # 文と文・問題と正解の間（考える間）・次の問題まで（秒）。速さに合わせて縮めない
+REPEAT_THINK, REPEAT_JOIN = 3.0, 0.8   # 2回目の考える間・1回目と2回目のあいだ（ユーザー指定・2026-12-11：問題と解答の間は必ず3秒以上）
+BLOCK_THINK2, BLOCK_TURN = 3.0, 4.5     # かたまりで2回くり返す時：2回目の考える間・かたまりの変わり目（合図のあと）
 if a.block > 0 and a.per_file % a.block:
     # ファイルの途中でかたまりが切れないように、1ファイルの問題数をかたまりの倍数へそろえる
     a.per_file = max(a.block, a.per_file // a.block * a.block)
@@ -89,7 +90,7 @@ def sentences(text):
 
 def synth(text):
     q = call('POST', '/audio_query', {'text': text, 'speaker': a.speaker})
-    q.update(outputSamplingRate=SR, outputStereo=False, prePhonemeLength=0.08, postPhonemeLength=0.08,
+    q.update(speedScale=a.speed, outputSamplingRate=SR, outputStereo=False, prePhonemeLength=0.08, postPhonemeLength=0.08,
              pauseLengthScale=1.15)
     wav = call('POST', '/synthesis', {'speaker': a.speaker}, body=q, raw=True)
     with wave.open(io.BytesIO(wav)) as w:
