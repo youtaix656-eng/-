@@ -3772,6 +3772,19 @@ export default function AudioMode({
   const mockDayList = useMemo(() => mockDays(store.examResults || []), [store.examResults]);
   const [mockDayPick, setMockDayPick] = useState('');
   const mockDaySel = mockDayPick && mockDayList.some((d) => d.day === mockDayPick) ? mockDayPick : (mockDayList[0]?.day || '');
+  // ダウンロード用の音声（GitHub Actions の VOICEVOX）に渡す問題id。コピーできない端末（アプリ版など）では文字を出して長押しで選べるようにする
+  const [mockIdsText, setMockIdsText] = useState('');
+  const copyMockDayIds = async () => {
+    const text = mockDayIds.join(',');
+    try {
+      await navigator.clipboard.writeText(text);
+      setMockIdsText('');
+      onToast?.(`📋 ${mockDayIds.length}問の問題idをコピーしました`);
+    } catch {
+      setMockIdsText(text);
+      onToast?.('コピーできなかったので、下の欄を長押しして選んでください');
+    }
+  };
   const mockDayIds = useMemo(
     () => (mockDaySel ? mockDayWrongIds(mockDaySel, { examResults: store.examResults, history, questions }) : []),
     [mockDaySel, store.examResults, history, questions]
@@ -4988,7 +5001,7 @@ export default function AudioMode({
               {isNativeApp() ? '聞き始めたら、プレーヤーの下の「⬇️ この束を音声ファイルにして何度も聞く」で、同じ束を音声ファイルにできます（ダウンロード）。' : '音声ファイルにする（ダウンロード）のはアプリ版（Android）だけです。'}
             </p>
             <label className="inline-note" htmlFor="mockday-pick">模試の日</label>
-            <select id="mockday-pick" className="input" value={mockDaySel} onChange={(e) => setMockDayPick(e.target.value)} style={{ marginBottom: 8 }}>
+            <select id="mockday-pick" className="input" value={mockDaySel} onChange={(e) => { setMockDayPick(e.target.value); setMockIdsText(''); }} style={{ marginBottom: 8 }}>
               {mockDayList.map((d) => (
                 <option key={d.day} value={d.day}>{mockDayLabel(d.day)}　{d.modes.join('・') || '模試'}{d.count > 1 ? `（${d.count}回）` : ''}</option>
               ))}
@@ -4996,6 +5009,18 @@ export default function AudioMode({
             <button className="btn sm" disabled={mockDayIds.length === 0} onClick={() => startMockDayAudio(mockDaySel)}>
               {mockDayIds.length > 0 ? `▶ ${mockDayIds.length}問を聞く` : '間違えた・△・✕の問題はありません'}
             </button>
+            {mockDayIds.length > 0 && (
+              <div style={{ marginTop: 8 }}>
+                <button className="btn sm" onClick={copyMockDayIds}>📋 ダウンロード用の音声に使う問題idをコピー</button>
+                <p className="inline-note" style={{ marginBottom: 0 }}>
+                  GitHub の Actions「Make audio (VOICEVOX)」の「ids」の欄に貼ると、この{mockDayIds.length}問だけのダウンロード用の音声（VOICEVOXの声・20問ずつ2回）を作れます。
+                  「name」はファイル名なので、例えば mockday に変えると分かりやすくなります。
+                </p>
+                {mockIdsText && (
+                  <textarea className="input" readOnly value={mockIdsText} rows={3} style={{ width: '100%', marginTop: 6 }} onFocus={(e) => e.target.select()} aria-label="問題id（長押しで選んでコピー）" />
+                )}
+              </div>
+            )}
           </>
         )}
       </div>

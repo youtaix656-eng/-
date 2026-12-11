@@ -31,9 +31,24 @@ if (prefix) list.sort((a, b) => num(a.id.slice(prefix.length)) - num(b.id.slice(
 const from = Number(opt('from', '1'));
 // --random 60：対象の中から重ならないように60問をランダムに選ぶ（--seed で同じ選び方を再現できる）。
 // 選んだ問題は1問目から番号を振り直し、_index.txt に元の問題idを残す。
-const randomN = Number(opt('random', '0'));
+// --ids "a,b,c"：問題idを直接並べる（アプリの「模試の日の誤答・△✕」でコピーしたもの）。
+// 入れた時は prefix・科目・何問目から・ランダムは使わず、並べた順に1問目から番号を振る。見つからないidは飛ばして知らせる。
+const idList = String(opt('ids', '') || '').split(/[\s,、]+/).filter(Boolean);
+const randomN = idList.length ? 0 : Number(opt('random', '0'));
 const seed = Number(opt('seed', String(Date.now() % 1e9)));
-if (randomN > 0) {
+if (idList.length) {
+  const seen = new Set();
+  const missing = [];
+  list = [];
+  for (const id of idList) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const q = all.get(id);
+    if (q) list.push(q); else missing.push(id);
+  }
+  if (missing.length) console.log(`見つからない問題id（飛ばしました）：${missing.join(', ')}`);
+  if (!list.length) { console.error('ids に入っている問題が1つも見つかりませんでした'); process.exit(1); }
+} else if (randomN > 0) {
   let x = seed >>> 0 || 1;
   const rnd = () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; };
   const a = list.slice();
@@ -42,7 +57,7 @@ if (randomN > 0) {
 } else {
   list = list.slice(from - 1, from - 1 + Number(opt('count', String(list.length))));
 }
-const startNo = randomN > 0 ? 1 : from;
+const startNo = randomN > 0 || idList.length ? 1 : from;
 
 const speak = (t) => toSpeechText(String(t || ''), dict);
 // 読みの辞書で かなに直した言葉（voicevox.py が1語として辞書に入れ、途中で区切って読まないようにする）

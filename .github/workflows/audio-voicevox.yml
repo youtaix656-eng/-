@@ -12,12 +12,13 @@ on:
       subject: { description: '科目名（空なら科目で絞らない）', default: '' }
       from: { description: '何問目から', default: '1' }
       count: { description: '何問', default: '300' }
-      per_file: { description: '1つのファイルに入れる問題数', default: '100' }
+      per_file: { description: '1つのファイルに入れる問題数（既定40＝20問×2回で約21分＝休憩1回分。音声学習計画α）', default: '40' }
       speaker: { description: 'VOICEVOX の話者id', default: '2' }
       name: { description: 'ファイル名の頭', default: 'seiri_ox' }
       random: { description: 'ランダムに選ぶ問題数（0なら from/count の順番どおり）', default: '0' }
       repeat: { description: '1問を何回続けて読むか（1か2）', default: '1' }
-      block: { description: 'かたまりで2回くり返す問題数（10・20など。0なら使わない。1-10▶1-10▶11-20▶11-20）', default: '0' }
+      block: { description: 'かたまりで2回くり返す問題数（既定20＝音声学習計画α。0なら使わない。1-20▶1-20▶21-40▶21-40）', default: '20' }
+      ids: { description: '問題idを直接並べる（アプリの「模試の日の誤答・△✕」でコピーしたもの。入れると prefix・科目・何問目から・ランダムは使わない）', default: '' }
 
 permissions:
   contents: write
@@ -43,7 +44,7 @@ jobs:
       - name: Make text
         run: |
           mkdir -p out
-          node scripts/audio/make-text.mjs out/text.json --prefix "${{ inputs.prefix }}" --subject "${{ inputs.subject }}" --from "${{ inputs.from }}" --count "${{ inputs.count }}" --random "${{ inputs.random }}"
+          node scripts/audio/make-text.mjs out/text.json --prefix "${{ inputs.prefix }}" --subject "${{ inputs.subject }}" --from "${{ inputs.from }}" --count "${{ inputs.count }}" --random "${{ inputs.random }}" --ids "${{ inputs.ids }}"
       - name: Synthesize
         run: python3 -I scripts/audio/voicevox.py out/text.json out/mp3 --name "${{ inputs.name }}" --per-file "${{ inputs.per_file }}" --speaker "${{ inputs.speaker }}" --repeat "${{ inputs.repeat }}" --block "${{ inputs.block }}"
       - name: Publish to Releases
@@ -51,7 +52,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VOICE=$(curl -sf http://127.0.0.1:50021/speakers | python3 -c "import json,sys;sp=int(sys.argv[1]);print(next(s['name']+'（'+x['name']+'）' for s in json.load(sys.stdin) for x in s['styles'] if x['id']==sp))" "${{ inputs.speaker }}")
-          TAG="audio-${{ inputs.name }}-${{ inputs.from }}-${{ inputs.count }}-r${{ inputs.random }}-x${{ inputs.repeat }}-b${{ inputs.block }}-${{ github.run_number }}"
+          TAG="audio-${{ inputs.name }}-${{ inputs.ids != '' && 'ids' || inputs.from }}-${{ inputs.count }}-r${{ inputs.random }}-x${{ inputs.repeat }}-b${{ inputs.block }}-${{ github.run_number }}"
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           {
             echo "ダウンロード用の音声（MP3・48kHz・192kbps・音量をそろえたもの）。"
