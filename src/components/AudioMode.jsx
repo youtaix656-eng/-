@@ -225,7 +225,7 @@ function Opt({ on, onToggle, title, desc, disabled }) {
 }
 
 // 音声ファイルで「問題」と数えない案内の項目（テーマ・残り◯問・2周目の案内）
-const TRACK_INFO_KINDS = new Set(['intro', 'progress', 'passNote']);
+const TRACK_INFO_KINDS = new Set(['intro', 'progress', 'passNote', 'blockNote']);
 // 音声ファイルでの考える間（秒数に関係なく固定。ユーザー指定・2026-12-09）
 const TRACK_GAP_MS = 3000;
 
@@ -1542,6 +1542,9 @@ export default function AudioMode({
     || (source === 'review' ? '誤答・△✕' : source === 'all' ? '全科目' : source === 'homework' ? 'あとで調べる' : '音声学習');
   // 読み上げる時は記号を言葉にする（「△✕」が「△ばつ」と読まれていた）
   const themeSpoken = themeTitle.replace(/誤答・△✕/g, '間違えた問題').replace(/[◯○]✕/g, 'まるばつ');
+  // 1問の読み方：1回で次へ（1）／2回続けて次へ（2）／20問ずつ2回（'block20'、音声学習計画α）
+  const blockRepeatOn = settings.audioReadTimes === 'block20';
+  const BLOCK_SIZE = 20;
   const plan = useMemo(() => {
     let items = planBase;
     if (!items.length) return items;
@@ -1550,11 +1553,13 @@ export default function AudioMode({
     if (rec.reappearAll) items = rs.reappearAll(items, 3);
     if (rec.earChoices) items = rs.flagEarChoices(items, isFourChoice);
     if (trackActive?.kind === 'box') items = items.map((it) => (it.q ? { ...it, boxStage: rs.boxStageOf(recBox, it.q.id) } : it));
-    if (rec.twoPass) items = rs.twoPass(items);
+    // 音声学習計画α：20問ずつ2回（2周とは一緒にしない。どちらも同じ問題をもう一度読むため）
+    if (blockRepeatOn) items = rs.blockRepeat(items, BLOCK_SIZE);
+    else if (rec.twoPass) items = rs.twoPass(items);
     if (rec.themeIntro && qn > 0) items = [{ kind: 'intro', text: `${themeSpoken}。${qn}問です。答えが聞こえる前に、頭の中で答えてみましょう。` }, ...items];
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planBase, rec.mixFormats, rec.reappearAll, rec.earChoices, rec.twoPass, rec.themeIntro, trackActive, themeTitle, siblingOf]);
+  }, [planBase, rec.mixFormats, rec.reappearAll, rec.earChoices, rec.twoPass, rec.themeIntro, trackActive, themeTitle, siblingOf, blockRepeatOn]);
 
   const [rate, setRate] = useState(() => clampSpeechRate(settings.speechRate));
   // 速さを変える入口は1つ（範囲 0.5〜4倍に収め、保存もここで）
@@ -1672,6 +1677,14 @@ export default function AudioMode({
     if (item.kind === 'intro') {
       // 録音学習の型：束の頭でテーマと問題数を言う
       steps.push({ phase: N, say: item.text });
+      steps.push({ wait: 400 });
+      return steps;
+    }
+    if (item.kind === 'blockNote') {
+      // かたまりの変わり目は約6秒＋合図の音（音声学習計画α。最初のかたまりの1回目だけは間を置かない）
+      if (!(item.from === 1 && item.round === 1)) steps.push({ wait: 4500 });
+      steps.push({ phase: N, tone: 1046 });
+      steps.push({ phase: N, say: `${item.from}問目から${item.to}問目、${item.round}回目。${item.round === 2 ? '答えを聞く前に、声に出して答えてみましょう。' : ''}` });
       steps.push({ wait: 400 });
       return steps;
     }
@@ -1953,7 +1966,10 @@ export default function AudioMode({
   // 問題の前の効果音（録音学習の型：効果音→問題→無音→答え）。問題を読む種類の項目だけ
   const withQBeep = (steps, item) => (rec.qBeep && item && item.q && ['question', 'choices', 'cloze'].includes(item.kind) && !skipQuestionText
     ? [{ phase: PHASES.QUESTION, tone: 880 }, ...steps] : steps);
-  const buildSteps = (item, prev = null) => withPace(withQBeep(buildStepsRaw(item, prev), item), item).flatMap((s0) => fastSplit(s0)).flatMap((s) => {
+  // 20問ずつ2回の時は、問題と解答の間を1回目も2回目も3秒に（音声学習計画α。自分で答える時の手動の待ちはそのまま）
+  const withBlockGap = (steps, item) => (blockRepeatOn && item && item.q
+    ? steps.map((x) => (x.waitGap && x.phase === PHASES.GAP ? { ...x, waitGap: 3 } : x)) : steps);
+  const buildSteps = (item, prev = null) => withBlockGap(withPace(withQBeep(buildStepsRaw(item, prev), item), item), item).flatMap((s0) => fastSplit(s0)).flatMap((s) => {
     // 対策案16・17：長い解答・解説は文ごとに区切り、間を入れる
     if (st && speechStyle.sentencePause && s.say && (s.phase === PHASES.ANSWER || s.phase === PHASES.NOTE)) {
       const parts = st.splitSentences(s.say);
@@ -2033,7 +2049,7 @@ export default function AudioMode({
     const at = steps.length && typeof steps[0].tone === 'number' ? 1 : 0;
     return [...steps.slice(0, at), say, ...steps.slice(at)];
   };
-  const REPEAT_SKIP_KINDS = ['progress', 'intro', 'passNote'];
+  const REPEAT_SKIP_KINDS = ['progress', 'intro', 'passNote', 'blockNote'];
   const withRepeat = (steps, item) => {
     if (readTimes !== 2 || !item || REPEAT_SKIP_KINDS.includes(item.kind)) return steps;
     const hasSay = steps.some((x) => x.say);
@@ -2071,7 +2087,7 @@ export default function AudioMode({
         if (item && item.kind === 'passNote') { qn = 0; seenNo = new Map(); }
         let no = null;
         if (item && item.q) {
-          if (item.reappear && seenNo.has(item.q.id)) no = seenNo.get(item.q.id);
+          if ((item.reappear || item.block2) && seenNo.has(item.q.id)) no = seenNo.get(item.q.id);
           else { qn += 1; no = qn; if (!seenNo.has(item.q.id)) seenNo.set(item.q.id, no); }
         }
         const display = no ? { ...item, qNo: no } : item;
@@ -2980,8 +2996,8 @@ export default function AudioMode({
     // 60問目そのものが読まれないまま休憩になっていた。同じ区切りでは1回しか休まない。
     // 数えるのは問題だけ（「残り◯問です」の知らせを挟んでいると、以前は54問で休憩に入っていた）
     const displays = engine.getPlanDisplays();
-    if (!displays[index] || ['progress', 'intro', 'passNote'].includes(displays[index].kind)) return;
-    const isItem = (d) => d && !['progress', 'intro', 'passNote'].includes(d.kind);
+    if (!displays[index] || ['progress', 'intro', 'passNote', 'blockNote'].includes(displays[index].kind)) return;
+    const isItem = (d) => d && !d.block2 && !['progress', 'intro', 'passNote', 'blockNote'].includes(d.kind);
     const qTotal = displays.filter(isItem).length;
     const qDone = displays.slice(0, index).filter(isItem).length;
     // 60問の区切りで止めるのは、自分で「60問ごとに休む」を選んだ時だけ（2026-12-08から既定は止めない）。
@@ -3148,12 +3164,12 @@ export default function AudioMode({
           if (maxNo) {
             const n = Math.max(1, Math.min(maxNo, cmd.n));
             const curPass = ds[engine.getSnapshot().index]?.pass || 1;
-            let at = ds.findIndex((d) => d && d.qNo === n && !d.reappear && (d.pass || 1) === curPass);
+            let at = ds.findIndex((d) => d && d.qNo === n && !d.reappear && (d.pass || 1) === curPass && !!d.block2 === !!ds[engine.getSnapshot().index]?.block2);
             if (at < 0) at = ds.findIndex((d) => d && d.qNo === n);
             engine.seekTo(at);
             onToast?.(n !== cmd.n ? `${cmd.n}問目はないため、${n}問目（全${maxNo}問）へ移動しました` : `${n}問目（全${maxNo}問）へ移動しました`);
           } else {
-            const qIdx = ds.map((d, i) => (d && !['progress', 'intro', 'passNote'].includes(d.kind) ? i : -1)).filter((i) => i >= 0);
+            const qIdx = ds.map((d, i) => (d && !d.block2 && !['progress', 'intro', 'passNote', 'blockNote'].includes(d.kind) ? i : -1)).filter((i) => i >= 0);
             const qt = qIdx.length || total;
             const n = Math.max(1, Math.min(qt, cmd.n));
             engine.seekTo(qIdx.length ? qIdx[n - 1] : n - 1);
@@ -4679,7 +4695,7 @@ export default function AudioMode({
             </div>
             {/* 聞いている最中は番号だけ覚えておき、あとでまとめて○△✕を付ける（録音学習の型） */}
             {(() => {
-              const rows = engine.getPlanDisplays().filter((d) => d && d.q && !d.reappear && !d.mixed && d.pass !== 2)
+              const rows = engine.getPlanDisplays().filter((d) => d && d.q && !d.reappear && !d.mixed && d.pass !== 2 && !d.block2)
                 .map((d, i) => ({ q: d.q, no: i + 1 })).filter((r) => !gradedIdsRef.current.has(r.q.id));
               const seen = new Set();
               const uniq = rows.filter((r) => (seen.has(r.q.id) ? false : (seen.add(r.q.id), true)));
@@ -5335,7 +5351,7 @@ export default function AudioMode({
               </span>
               <span className="player-topbar-stats">
                 <span className="now-index">
-                  {currentItem?.qNo ? <><strong>{currentItem.qNo}問目</strong>{` / 全${qTotal}問`}</> : qTotal && ['intro', 'passNote', 'progress'].includes(currentItem?.kind) ? `案内（全${qTotal}問）` : `${index + 1} / ${total}`}
+                  {currentItem?.qNo ? <><strong>{currentItem.qNo}問目</strong>{` / 全${qTotal}問`}</> : qTotal && ['intro', 'passNote', 'progress', 'blockNote'].includes(currentItem?.kind) ? `案内（全${qTotal}問）` : `${index + 1} / ${total}`}
                 </span>
                 {effectiveGoal > 0 && (
                   <span className="now-index">
@@ -5452,12 +5468,15 @@ export default function AudioMode({
             )}
             {currentItem?.reappear && <div className="inline-note">🔁 再登場の問題です（△✕にした問題を3問あとにもう一度）</div>}
             {currentItem?.pass === 2 && <div className="inline-note">2周目（少し速く・考える間を短く）</div>}
+            {currentItem?.block2 && <div className="inline-note">🔁 2回目（答えを聞く前に、声に出して答えてみましょう）</div>}
             {trackActive?.name && <div className="inline-note" style={{ opacity: 0.8 }}>📼 {trackActive.name}</div>}
             <div className="now-text">
               {currentItem?.kind === 'intro'
                 ? currentItem.text
                 : currentItem?.kind === 'passNote'
                 ? '2周目に入ります'
+                : currentItem?.kind === 'blockNote'
+                ? `${currentItem.from}問目〜${currentItem.to}問目・${currentItem.round}回目`
                 : currentItem?.kind === 'flashcard'
                 ? `用語：${currentItem.keyword}`
                 : currentItem?.kind === 'summary'
@@ -5631,8 +5650,9 @@ export default function AudioMode({
             </div>
             {/* 1問を何回読んでから次へ進むか（1回／2回続けて）。読み方だけの設定なので、途中で変えても今の位置のまま次の問題から効く */}
             <div className="chip-row player-repeat-row" role="group" aria-label="1問を読む回数">
-              <button className={`chip ${readTimes === 1 ? 'active' : ''}`} aria-pressed={readTimes === 1} onClick={() => { if (readTimes !== 1) { updateSettings({ audioReadTimes: 1 }); onToast?.('1回読んだら次の問題へ進みます（次の問題から）'); } }}>1️⃣ 1回で次へ</button>
+              <button className={`chip ${readTimes === 1 && !blockRepeatOn ? 'active' : ''}`} aria-pressed={readTimes === 1 && !blockRepeatOn} onClick={() => { if (readTimes !== 1 || blockRepeatOn) { updateSettings({ audioReadTimes: 1 }); onToast?.('1回読んだら次の問題へ進みます（次の問題から）'); } }}>1️⃣ 1回で次へ</button>
               <button className={`chip ${readTimes === 2 ? 'active' : ''}`} aria-pressed={readTimes === 2} onClick={() => { if (readTimes !== 2) { updateSettings({ audioReadTimes: 2 }); onToast?.('2回続けて読んでから次の問題へ進みます（次の問題から）'); } }}>2️⃣ 2回続けて次へ</button>
+              <button className={`chip ${blockRepeatOn ? 'active' : ''}`} aria-pressed={blockRepeatOn} onClick={() => { if (!blockRepeatOn) { updateSettings({ audioReadTimes: 'block20' }); onToast?.('🔁 20問ずつ2回くり返します（束を組み直したので最初からです）'); } }}>🔁 20問ずつ2回</button>
             </div>
             {/* 長く聞く：60問の区切りで止めない（画面を消して長時間聞いていると、区切りの休憩が「途中で止まった」に聞こえる） */}
             <div className="chip-row player-long-row" role="group" aria-label="長く聞く">

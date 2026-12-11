@@ -265,6 +265,41 @@ export function twoPass(items) {
   return [...items, { kind: 'passNote' }, ...second];
 }
 
+// 音声学習計画α：かたまりで2回くり返す（1〜20▶1〜20▶21〜40▶21〜40）。
+// 各かたまりの頭に案内（blockNote：「1問目から20問目、1回目。」）を置き、2回目は同じ問題を block2 の印つきでもう一度。
+// 数えるのは元の問題だけ（再登場・別の形式の出し直しはかたまりの数に入れない。並びの中にはそのまま残す）。
+// 案内の項目（残り◯問など）は1回目にだけ残す。
+export function blockRepeat(items, size = 20) {
+  if (!size || size < 1 || !items.length) return items;
+  const out = [];
+  let cur = [];
+  let qs = 0;
+  let from = 0;
+  let n = 0;
+  const flush = () => {
+    if (!qs) { out.push(...cur); cur = []; return; }
+    const to = from + qs - 1;
+    out.push({ kind: 'blockNote', from, to, round: 1 }, ...cur,
+      { kind: 'blockNote', from, to, round: 2 },
+      ...cur.filter((x) => x && x.q).map((x) => ({ ...x, block2: true, intro: undefined })));
+    cur = [];
+    qs = 0;
+  };
+  items.forEach((it) => {
+    const counts = it && it.q && !it.reappear && !it.mixed;
+    if (counts) {
+      if (!qs) from = n + 1;
+      n += 1;
+      qs += 1;
+      cur.push(it);
+      if (qs === size) flush();
+    } else if (qs || cur.length) cur.push(it);
+    else out.push(it);
+  });
+  flush();
+  return out;
+}
+
 export const questionCount = (items) => items.filter(isQ).length;
 // 何問の束か（再登場・2周目・別の形式の出し直しは数えない）。「12問、終わりました」と、
 // 実際は3問なのに出し直しまで数えていたのを直すため。
