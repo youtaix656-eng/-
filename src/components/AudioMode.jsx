@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { mockDays, mockDayWrongIds, mockDayLabel } from '../lib/mockDayAudio.js';
 import { isSpeechSupported, loadVoices, speak, cancelSpeech, nativeTtsProblem, openNativeTtsSettings, MIN_SPEECH_RATE, MAX_SPEECH_RATE, clampSpeechRate, browserSpeechRateCapped, speechRateCapFor, expandBatchOps } from '../lib/speech.js';
 import * as storage from '../lib/storage.js';
 import * as engine from '../lib/audioEngine.js';
@@ -1535,7 +1536,7 @@ export default function AudioMode({
   const canCloze = (q) => q.type !== 'ox' && Array.isArray(q.choices) && !!q.choices[q.answer] && (q.explanation || '').includes(q.choices[q.answer]);
   const themeTitle = trackActive?.title
     || [filterSubject, filterGenre ? filterGenre.split('｜').pop() : '', filterKeyword].filter(Boolean).join('・')
-    || ({ maruReview: '○の見直し', maruFast: '○の高速回転', mockExam: '本番想定', bedtime: '就寝前まとめ', [SEIRI_BOOK_SESSION_KIND]: SEIRI_BOOK_TITLE })[audioSessionKindRef.current]
+    || ({ maruReview: '○の見直し', maruFast: '○の高速回転', mockExam: '本番想定', bedtime: '就寝前まとめ', mockDay: '模試の日の誤答・△✕', [SEIRI_BOOK_SESSION_KIND]: SEIRI_BOOK_TITLE })[audioSessionKindRef.current]
     || (quickMinuteActiveRef.current && newOnly && source === 'filter' ? `${quickMinuteActiveRef.current}分だけ・まだ解いていない問題` : '')
     || (newOnly ? 'まだ解いていない問題' : '')
     || (source === 'review' ? '誤答・△✕' : source === 'all' ? '全科目' : source === 'homework' ? 'あとで調べる' : '音声学習');
@@ -2364,7 +2365,7 @@ export default function AudioMode({
   // 誤答・△✕などの束（source==='review'）の再生履歴（2026-11-15・ユーザー指定）。
   // 並びそのもの（ids）と、解答まで聞き終えた問題（heard）を1問ごとにその場で残す
   // （localStorageへ同期で書くので、閉じる直前の1問も取りこぼさない）。
-  const REVIEW_TITLE_PREFIX = { maruReview: '○の見直し', maruFast: '○の高速回転', mockExam: '本番想定', bedtime: '就寝前まとめ', [SEIRI_BOOK_SESSION_KIND]: SEIRI_BOOK_TITLE };
+  const REVIEW_TITLE_PREFIX = { maruReview: '○の見直し', maruFast: '○の高速回転', mockExam: '本番想定', bedtime: '就寝前まとめ', mockDay: '模試の日の誤答・△✕', [SEIRI_BOOK_SESSION_KIND]: SEIRI_BOOK_TITLE };
   const lastReviewWriteRef = useRef('');
   const lastCompletedSeqRef = useRef(0);
   const writeReviewHistory = (sess, extra = {}) => {
@@ -2732,6 +2733,11 @@ export default function AudioMode({
     if (!reviewPreset) return;
     handoffRef.current = true;
     startReviewSource();
+    if (typeof reviewPreset === 'object' && reviewPreset.mockDay) {
+      onConsumePreset?.();
+      startMockDayAudio(reviewPreset.mockDay);
+      return;
+    }
     const ids = typeof reviewPreset === 'object' && reviewPreset.ids ? reviewPreset.ids : null;
     if (ids) setCustomReviewIds(ids);
     onConsumePreset?.();
@@ -3742,6 +3748,37 @@ export default function AudioMode({
     audioSessionKindRef.current = 'bedtime'; // 再生履歴の題（就寝前まとめ）に使う
     quickMinuteActiveRef.current = null;
     onToast?.(`🌙 今日解いた${ids.length}問をまとめて復習します（${min}分で自動終了）`);
+    requestAutoPlay();
+  };
+  // 模試の日の誤答・△✕（2026-12-11・ユーザー指定）。その日の模試で間違えた・答えなかった問題と、
+  // その日に解いて不正解・△・✕だった問題を集めて聞く（lib/mockDayAudio.js が単一の正）。
+  // アプリ版では、下の「この束を音声ファイルにする」でそのまま音声ファイルにできる。
+  const mockDayList = useMemo(() => mockDays(store.examResults || []), [store.examResults]);
+  const [mockDayPick, setMockDayPick] = useState('');
+  const mockDaySel = mockDayPick && mockDayList.some((d) => d.day === mockDayPick) ? mockDayPick : (mockDayList[0]?.day || '');
+  const mockDayIds = useMemo(
+    () => (mockDaySel ? mockDayWrongIds(mockDaySel, { examResults: store.examResults, history, questions }) : []),
+    [mockDaySel, store.examResults, history, questions]
+  );
+  const startMockDayAudio = (day) => {
+    const ids = mockDayWrongIds(day, { examResults: store.examResults, history, questions });
+    setMockDayPick(day);
+    if (ids.length === 0) { onToast?.(`${mockDayLabel(day)}は、間違えた・△・✕の問題がありません`); return; }
+    rebuildStop();
+    setMode(0);
+    setSource('review');
+    setCustomReviewIds(ids);
+    setFilterSubject(''); setFilterGenre(''); setFilterKeyword(''); setFilterRound('');
+    setReviewTarget(null);
+    setReviewOffsetPersist(0);
+    setSessionGradedCount(0);
+    setSessionWrong([]);
+    setSessionWrongKinds({});
+    setSessionLatencies([]);
+    setVoiceAnswerStats({ attempts: 0, matched: 0 });
+    audioSessionKindRef.current = 'mockDay'; // 再生履歴の題（模試の日の誤答・△✕）に使う
+    quickMinuteActiveRef.current = null;
+    onToast?.(`📝 ${mockDayLabel(day)}の模試の日の誤答・△✕ ${ids.length}問を読み上げます`);
     requestAutoPlay();
   };
   // 聞き終えたあと、今回△✕にした問題だけをもう一度聞く（聞き終えた時のまとめから押す）
@@ -4921,6 +4958,30 @@ export default function AudioMode({
           <button className="btn sm" onClick={() => startMockExam('am')}>午前の配分で始める</button>
           <button className="btn sm" onClick={() => startMockExam('pm')}>午後の配分で始める</button>
         </div>
+      </div>
+
+      {/* 模試の日の誤答・△✕（2026-12-11・ユーザー指定） */}
+      <div className="card" style={{ marginBottom: 10 }}>
+        <div className="section-label" style={{ marginTop: 0 }}>📝 模試の日の誤答・△✕</div>
+        {mockDayList.length === 0 ? (
+          <p className="inline-note" style={{ margin: 0 }}>まだ模試の記録がありません。模試を解くと、その日に間違えた・△・✕の問題をここで聞けます。</p>
+        ) : (
+          <>
+            <p className="inline-note" style={{ marginTop: 0 }}>
+              模試の日に、模試で間違えた・答えなかった問題と、その日に△・✕を付けた（不正解だった）問題をまとめて聞きます。
+              {isNativeApp() ? '聞き始めたら、プレーヤーの下の「⬇️ この束を音声ファイルにして何度も聞く」で、同じ束を音声ファイルにできます（ダウンロード）。' : '音声ファイルにする（ダウンロード）のはアプリ版（Android）だけです。'}
+            </p>
+            <label className="inline-note" htmlFor="mockday-pick">模試の日</label>
+            <select id="mockday-pick" className="input" value={mockDaySel} onChange={(e) => setMockDayPick(e.target.value)} style={{ marginBottom: 8 }}>
+              {mockDayList.map((d) => (
+                <option key={d.day} value={d.day}>{mockDayLabel(d.day)}　{d.modes.join('・') || '模試'}{d.count > 1 ? `（${d.count}回）` : ''}</option>
+              ))}
+            </select>
+            <button className="btn sm" disabled={mockDayIds.length === 0} onClick={() => startMockDayAudio(mockDaySel)}>
+              {mockDayIds.length > 0 ? `▶ ${mockDayIds.length}問を聞く` : '間違えた・△・✕の問題はありません'}
+            </button>
+          </>
+        )}
       </div>
 
       {/* #17・#18：就寝前まとめ復習（その日に解いた問題だけを短く読み直し、自動終了タイマー付き） */}

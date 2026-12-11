@@ -875,7 +875,7 @@ export default function App() {
         // （ここでnullを返しても、再生中・表示中のどちらでも欠けることはない）。
         return null;
       case 'exam':
-        return <Exam store={store} onNavigate={setView} autoResume={examAutoResume} onConsumeAutoResume={() => setExamAutoResume(false)} />;
+        return <Exam store={store} onNavigate={setView} autoResume={examAutoResume} onConsumeAutoResume={() => setExamAutoResume(false)} onGoMockDayAudio={(day) => { setAudioReview({ mockDay: day }); setView('audio'); }} />;
       case 'choicequiz':
         return <ChoiceQuiz store={store} onStartQuiz={startCustomQuiz} />;
       case 'dashboard':

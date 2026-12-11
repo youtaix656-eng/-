@@ -7052,6 +7052,19 @@ deck「生理学 ○×（第1〜2章の範囲・自作）」）。**本の問題
   テスト自体は成功していたが、`npx vite preview` を止めても中の vite が残り、スクリプトが終わらなかった。プロセスグループごと止め、
   成功時も `process.exit(0)` する。
 
+## 模試の日の誤答・△✕を音声で聞く・音声ファイルにする（2026-12-11・ユーザー指定）
+- **集める決まりは `src/lib/mockDayAudio.js` が単一の正**：「模試の日」＝模試の結果（examResults）がある日（端末の日付）。
+  その日の模試で間違えた・答えなかった問題（examResults の `wrongIds`。模試の並び順）→ その日に解いた問題（模試・学習・
+  復習・音声学習すべて）のうち不正解・△・✕だったもの（history）の順。重複なし・まとめた古い記録（`n`）は除く。
+  `wrongIds` は今回から模試の結果に残す（Exam.jsx）。それ以前の模試は history から拾える（答えなかった問題だけは拾えない）。
+- 入口は2つ：①模試の結果画面の「🎧 今日の模試の誤答・△✕を音声で聞く」（App.jsx が `audioReview={mockDay}` で渡す）
+  ②音声学習の「🚀 すぐ始める」の中の「📝 模試の日の誤答・△✕」（日を選んで▶）。どちらも `startMockDayAudio`
+  （`source:'review'`＋`customReviewIds`、再生履歴の題は「模試の日の誤答・△✕」）。
+- **ダウンロード（音声ファイル）はアプリ版（Android）だけ**：聞き始めた束を、プレーヤーの下の「⬇️ この束を音声ファイルにして
+  何度も聞く」でそのまま音声ファイルにする（既存の仕組み）。ブラウザ版は読み上げの音を取り出せないので作れない（画面にそう書いた）。
+  VOICEVOX のダウンロード用音声（GitHub Actions）へは、アプリから直接は渡せない。
+- テスト `test/mockDayAudio.test.mjs`。起動時JSの予算を896→904KBへ（実測898KB）。
+
 ## ダウンロード用の音声を VOICEVOX で作る（2026-12-10・ユーザー指定 2・5・6・7・9、品質を重視）
 - **`.github/workflows/audio-voicevox.yml`（手で動かすだけ）**：GitHub Actions の中で VOICEVOX エンジン（docker の
   `voicevox/voicevox_engine:cpu-latest`）を立て、`scripts/audio/make-text.mjs`（同じ読みの言葉の区別を必ず通す）→

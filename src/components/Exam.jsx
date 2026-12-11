@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { localDayKey } from '../lib/mockDayAudio.js';
 import ResetInline from './ResetInline.jsx';
 import * as storage from '../lib/storage.js';
 import { effectiveTags } from '../lib/query.js';
@@ -57,7 +58,7 @@ function todayStr() {
 // 午前／午後は本番同形式の科目配分・時間制限で通し演習。
 // 得意／苦手／選択式は正答率の自動提案や検索条件から出題数を組み立てる演習モード。
 // いずれも終了後に正答率・科目別内訳を表示し、解答はSRS・復習リストへ自動反映される。
-export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResume }) {
+export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResume, onGoMockDayAudio }) {
   const { questions, links, history, srs, recordAnswer, examResults, addExamResult, bookmarks } = store;
 
   const [stage, setStage] = useState('select'); // select | setup | running | result
@@ -590,6 +591,8 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
         // 合否は本番と同じ形のモードだけ（得意・苦手・選択式・やり直しは配分が違う）
         passed: FORMAL_MODES.has(modeId) && scorePct >= PASS_RATE * 100,
         perSubject,
+        // 間違えた・答えなかった問題（模試の日の誤答・△✕を音声で聞く束に使う。lib/mockDayAudio.js）
+        wrongIds: combinedOrder.filter((q, i) => combinedAnswers[i] !== q.answer).map((q) => q.id),
       });
     }
     if (stage !== 'result') recordedRef.current = false;
@@ -1114,6 +1117,11 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
           <p className="inline-note" style={{ color: 'var(--warn)' }}>
             ⏱ {modeId === 'full' ? [amSnapshot?.timeUp ? '午前' : '', timeUp ? '午後' : ''].filter(Boolean).join('・') + 'は' : ''}時間切れで終了しました{unansweredCount > 0 ? `（未解答${unansweredCount}問は不正解として数えています）` : ''}。
           </p>
+        )}
+        {onGoMockDayAudio && (
+          <button className="btn block" style={{ margin: '8px 0' }} onClick={() => onGoMockDayAudio(localDayKey(Date.now()))}>
+            🎧 今日の模試の誤答・△✕を音声で聞く
+          </button>
         )}
         {showPassLine && !passed && shortOfPass > 0 && (
           <p className="inline-note">
