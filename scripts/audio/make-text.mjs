@@ -73,7 +73,7 @@ if (idList.length) {
 const startNo = randomN > 0 || idList.length ? 1 : from;
 
 // 英字・＞＜を耳で分かる形にしてから読みの辞書を通す（voiceText.mjs）
-const speak = (t) => toSpeechText(prepareForVoice(String(t || '')), dict);
+const speak = (t) => toSpeechText(prepareForVoice(String(t || '')), dict).replace(/。{2,}/g, '。').replace(/、。/g, '。');
 // 読みの辞書で かなに直した言葉（voicevox.py が1語として辞書に入れ、途中で区切って読まないようにする）
 const words = new Map();
 const noteWords = (t) => { for (const { reading } of termsWithReading(String(t || ''), dict, 1e9)) if (reading) words.set(reading, true); };
