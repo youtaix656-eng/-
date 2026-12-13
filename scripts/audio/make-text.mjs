@@ -10,6 +10,8 @@ import { buildReadingDict, toSpeechText, termsWithReading } from '../../src/lib/
 import { SPEECH_READINGS, HOMOPHONE_KANJI_HINTS } from '../../src/data/speechReadings.js';
 import { TERM_READINGS } from '../../src/lib/yomi.js';
 import { KEIKETSU_CARDS } from '../../src/data/keiketsuCards.js';
+import { figureDescription } from '../../src/lib/speechText.js';
+import { prepareForVoice } from './voiceText.mjs';
 
 const args = process.argv.slice(2);
 const out = args[0];
@@ -70,7 +72,8 @@ if (idList.length) {
 }
 const startNo = randomN > 0 || idList.length ? 1 : from;
 
-const speak = (t) => toSpeechText(String(t || ''), dict);
+// 英字・＞＜を耳で分かる形にしてから読みの辞書を通す（voiceText.mjs）
+const speak = (t) => toSpeechText(prepareForVoice(String(t || '')), dict);
 // 読みの辞書で かなに直した言葉（voicevox.py が1語として辞書に入れ、途中で区切って読まないようにする）
 const words = new Map();
 const noteWords = (t) => { for (const { reading } of termsWithReading(String(t || ''), dict, 1e9)) if (reading) words.set(reading, true); };
@@ -80,6 +83,9 @@ const items = list.map((q, i) => {
   const ox = q.type === 'ox';
   let body = `${ox ? 'まるばつ問題' : '問題'}。${q.question}`;
   if (!/[。？?]$/.test(body)) body += '。';
+  // 図のある問題は、図に書いてあることを言葉で添える（図に無いことは足さない＝アプリの図の説明と同じ）
+  const fig = figureDescription(q);
+  if (fig) { const f = fig.replace(/^図の説明。/, ''); body += `図の説明。${f}${/。$/.test(f) ? '' : '。'}`; }
   if (!ox && Array.isArray(q.choices)) q.choices.forEach((c, k) => { body += `${k + 1}番、${c}。`; });
   const front = `${n}問目。${body}`;
   const correct = !ox && Array.isArray(q.choices) ? q.choices[q.answer] : '';
