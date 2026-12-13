@@ -33,7 +33,17 @@ const from = Number(opt('from', '1'));
 // 選んだ問題は1問目から番号を振り直し、_index.txt に元の問題idを残す。
 // --ids "a,b,c"：問題idを直接並べる（アプリの「模試の日の誤答・△✕」でコピーしたもの）。
 // 入れた時は prefix・科目・何問目から・ランダムは使わず、並べた順に1問目から番号を振る。見つからないidは飛ばして知らせる。
-const idList = String(opt('ids', '') || '').split(/[\s,、]+/).filter(Boolean);
+// --week W03：音声200問×1週間の全範囲計画（scripts/audio/weeklyPlan.json）のその週の問題idを使う（--ids と同じ扱い）。
+const weekArg = String(opt('week', '') || '').trim().toUpperCase().replace(/^W?(\d+)$/, (_, n) => `W${String(n).padStart(2, '0')}`);
+let weekIds = [];
+if (weekArg) {
+  const plan = JSON.parse(fs.readFileSync(new URL('./weeklyPlan.json', import.meta.url), 'utf8'));
+  const wk = plan.weeks.find((w) => w.week === weekArg);
+  if (!wk) { console.error(`週 ${weekArg} は計画にありません（W01〜W${String(plan.weeks.length).padStart(2, '0')}）`); process.exit(1); }
+  weekIds = wk.ids;
+  console.log(`${wk.name}：${wk.ranges.map((r) => `${r.subject} ${r.from}〜${r.to}問目`).join('＋')}（${wk.count}問）`);
+}
+const idList = weekIds.length ? weekIds : String(opt('ids', '') || '').split(/[\s,、]+/).filter(Boolean);
 const randomN = idList.length ? 0 : Number(opt('random', '0'));
 const seed = Number(opt('seed', String(Date.now() % 1e9)));
 if (idList.length) {
@@ -47,6 +57,7 @@ if (idList.length) {
     if (q) list.push(q); else missing.push(id);
   }
   if (missing.length) console.log(`見つからない問題id（飛ばしました）：${missing.join(', ')}`);
+  if (missing.length && weekArg) { console.error('週の計画の問題が見つかりません。問題を作り直さずに止めます'); process.exit(1); }
   if (!list.length) { console.error('ids に入っている問題が1つも見つかりませんでした'); process.exit(1); }
 } else if (randomN > 0) {
   let x = seed >>> 0 || 1;

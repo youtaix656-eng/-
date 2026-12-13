@@ -18,6 +18,7 @@ on:
       random: { description: 'ランダムに選ぶ問題数（0なら from/count の順番どおり）', default: '0' }
       repeat: { description: '1問を何回続けて読むか（1か2）', default: '1' }
       block: { description: 'かたまりで2回くり返す問題数（既定20＝音声学習計画α。0なら使わない。1-20▶1-20▶21-40▶21-40）', default: '20' }
+      week: { description: '音声200問×1週間の全範囲計画の週（W01〜W23）。入れると名前・問題・1ファイルを計画どおりにする（ほかの欄は使わない）', default: '' }
       ids: { description: '問題idを直接並べる（アプリの「模試の日の誤答・△✕」でコピーしたもの。入れると prefix・科目・何問目から・ランダムは使わない）', default: '' }
 
 permissions:
@@ -41,18 +42,27 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           for i in $(seq 1 120); do curl -sf http://127.0.0.1:50021/version && break; sleep 3; done
           echo; curl -sf http://127.0.0.1:50021/speakers | python3 -c "import json,sys;[print(s['name'],x['name'],x['id']) for s in json.load(sys.stdin) for x in s['styles']]" | head -80
+      - name: Resolve week
+        id: wk
+        run: |
+          if [ -n "${{ inputs.week }}" ]; then
+            node -e "const p=require('./scripts/audio/weeklyPlan.json');const k=process.argv[1].toUpperCase().replace(/^W?(\\d+)$/,(_,n)=>'W'+String(n).padStart(2,'0'));const w=p.weeks.find(x=>x.week===k);if(!w){console.error('no week '+k);process.exit(1)}console.log('name='+w.name);console.log('count='+w.count);console.log('per_file=200');console.log('from=1')" "${{ inputs.week }}" >> "$GITHUB_OUTPUT"
+          else
+            { echo "name=${{ inputs.name }}"; echo "count=${{ inputs.count }}"; echo "per_file=${{ inputs.per_file }}"; echo "from=${{ inputs.from }}"; } >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
       - name: Make text
         run: |
           mkdir -p out
-          node scripts/audio/make-text.mjs out/text.json --prefix "${{ inputs.prefix }}" --subject "${{ inputs.subject }}" --from "${{ inputs.from }}" --count "${{ inputs.count }}" --random "${{ inputs.random }}" --ids "${{ inputs.ids }}"
+          node scripts/audio/make-text.mjs out/text.json --prefix "${{ inputs.prefix }}" --subject "${{ inputs.subject }}" --from "${{ inputs.from }}" --count "${{ inputs.count }}" --random "${{ inputs.random }}" --ids "${{ inputs.ids }}" --week "${{ inputs.week }}"
       - name: Synthesize
-        run: python3 -I scripts/audio/voicevox.py out/text.json out/mp3 --name "${{ inputs.name }}" --per-file "${{ inputs.per_file }}" --speaker "${{ inputs.speaker }}" --repeat "${{ inputs.repeat }}" --block "${{ inputs.block }}"
+        run: python3 -I scripts/audio/voicevox.py out/text.json out/mp3 --name "${{ steps.wk.outputs.name }}" --per-file "${{ steps.wk.outputs.per_file }}" --speaker "${{ inputs.speaker }}" --repeat "${{ inputs.repeat }}" --block "${{ inputs.block }}"
       - name: Publish to Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VOICE=$(curl -sf http://127.0.0.1:50021/speakers | python3 -c "import json,sys;sp=int(sys.argv[1]);print(next(s['name']+'（'+x['name']+'）' for s in json.load(sys.stdin) for x in s['styles'] if x['id']==sp))" "${{ inputs.speaker }}")
-          TAG="audio-${{ inputs.name }}-${{ inputs.ids != '' && 'ids' || inputs.from }}-${{ inputs.count }}-r${{ inputs.random }}-x${{ inputs.repeat }}-b${{ inputs.block }}-${{ github.run_number }}"
+          TAG="audio-${{ steps.wk.outputs.name }}-${{ (inputs.ids != '' || inputs.week != '') && 'ids' || inputs.from }}-${{ steps.wk.outputs.count }}-r${{ inputs.random }}-x${{ inputs.repeat }}-b${{ inputs.block }}-${{ github.run_number }}"
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           {
             echo "ダウンロード用の音声（MP3・48kHz・192kbps・音量をそろえたもの）。"
@@ -60,4 +70,4 @@ jobs:
             echo; echo '```'; cat out/mp3/summary.txt; echo '```'
             echo "各問題の始まる時刻（かたまりでくり返す時は2回目の時刻も）と正解は _index.txt に入っています。"
           } > notes.md
-          gh release create "$TAG" out/mp3/* --target "${{ github.sha }}" --title "音声 ${{ inputs.name }} ${{ inputs.from }}〜（${{ inputs.count }}問・VOICEVOX）" --notes-file notes.md
+          gh release create "$TAG" out/mp3/* --target "${{ github.sha }}" --title "音声 ${{ steps.wk.outputs.name }} ${{ steps.wk.outputs.from }}〜（${{ steps.wk.outputs.count }}問・VOICEVOX）" --notes-file notes.md
