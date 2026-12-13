@@ -12,6 +12,7 @@ import { TERM_READINGS } from '../../src/lib/yomi.js';
 import { KEIKETSU_CARDS } from '../../src/data/keiketsuCards.js';
 import { figureDescription } from '../../src/lib/speechText.js';
 import { prepareForVoice } from './voiceText.mjs';
+import { fixKunReadings } from './kunFix.mjs';
 
 const args = process.argv.slice(2);
 const out = args[0];
@@ -73,7 +74,7 @@ if (idList.length) {
 const startNo = randomN > 0 || idList.length ? 1 : from;
 
 // 英字・＞＜を耳で分かる形にしてから読みの辞書を通す（voiceText.mjs）
-const speak = (t) => toSpeechText(prepareForVoice(String(t || '')), dict).replace(/。{2,}/g, '。').replace(/、。/g, '。');
+const speak = (t) => fixKunReadings(toSpeechText(prepareForVoice(String(t || '')), dict), (r) => words.set(r, true)).replace(/。{2,}/g, '。').replace(/、。/g, '。');
 // 読みの辞書で かなに直した言葉（voicevox.py が1語として辞書に入れ、途中で区切って読まないようにする）
 const words = new Map();
 const noteWords = (t) => { for (const { reading } of termsWithReading(String(t || ''), dict, 1e9)) if (reading) words.set(reading, true); };

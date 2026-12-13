@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fixKunReadings, KUN_FIX_WORDS } from '../scripts/audio/kunFix.mjs';
+import { buildReadingDict, toSpeechText } from '../src/lib/speechText.js';
+import { SPEECH_READINGS } from '../src/data/speechReadings.js';
+
+test('ダウンロード用の音声：1字ずつ訓読みされる医学の言葉をかなに直す', () => {
+  const f = (t) => fixKunReadings(t);
+  assert.equal(f('骨格筋と平滑筋'), '骨格きんと平滑きん');
+  assert.equal(f('屈筋・腹筋・筋肉'), '屈筋・腹筋・筋肉');
+  assert.equal(f('筋紡錘'), 'きん紡錘');
+  assert.equal(f('足の少陽胆経'), '足のしょうよう胆経');
+  assert.equal(f('手の太陰肺経'), '手のたいいんけい肺経'.replace('たいいんけい肺経', '太陰肺経'));
+  assert.equal(f('太陰経'), 'たいいんけい');
+  assert.equal(f('糸球体'), 'しきゅうたい');
+  assert.equal(f('上腕骨外側上顆炎'), 'じょうわんこつがいそくじょうかえん');
+  assert.equal(f('尺側手根屈筋'), 'しゃくそくしゅこん屈筋');
+  assert.equal(f('第5指'), '第5し');
+  assert.equal(f('外方3寸'), 'がいほう3寸');
+});
+
+test('長い言葉の頭の経穴名で読みが崩れない', () => {
+  const dict = buildReadingDict({ common: SPEECH_READINGS });
+  assert.equal(toSpeechText('変形性膝関節の痛み', dict), '変形性しつかんせつの痛み');
+  assert.equal(toSpeechText('加水分解酵素', dict), 'かすいぶんかい酵素');
+});
+
+test('直しの一覧に同じ言葉が2回無い・読みはひらがな', () => {
+  const seen = new Set();
+  for (const [k, r] of KUN_FIX_WORDS) {
+    assert.ok(!seen.has(k), k); seen.add(k);
+    assert.match(r, /^[ぁ-んー]+$/, k);
+  }
+});

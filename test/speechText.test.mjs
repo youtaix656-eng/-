@@ -25,8 +25,10 @@ test('本人の手動補正がいちばん強い', () => {
 
 test('長い言葉の一部に当たって漢字が1文字取り残される時は置き換えない', () => {
   assert.equal(applyReadingDict('上腕骨', dict), '上腕骨');
-  assert.equal(applyReadingDict('膝関節', dict), '膝関節');
-  assert.equal(applyReadingDict('加水分解', dict), '加水分解');
+  // 膝関節・加水分解は言葉ごと読みを持たせた（2026-12-14）。経穴の膝関・水分だけが当たって崩れることはない
+  assert.equal(applyReadingDict('膝関節', dict), 'しつかんせつ');
+  assert.equal(applyReadingDict('加水分解', dict), 'かすいぶんかい');
+  assert.equal(applyReadingDict('膝関節症', dict), '膝関節症');
   // 決まった1文字（穴・左右）だけは付いていてもよい
   assert.equal(applyReadingDict('少海穴', dict), 'しょうかい穴');
   assert.equal(applyReadingDict('左少海', dict), '左しょうかい');
