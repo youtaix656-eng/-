@@ -2,11 +2,12 @@
 // 同じ読みの言葉の区別（src/lib/homophoneNotes.js）を必ず通す。アプリの「音声ファイルにする」と同じ決まり。
 //
 // 使い方：node scripts/audio/make-text.mjs <出力.json> [--prefix seiri-ox-] [--subject 生理学] [--from 1] [--count 300]
-// 1問の流れ：「◯問目。」→ 問題（四択は選択肢も）→ 3秒の間 → 正解と解説。
+// 1問の流れ：「◯問目。」→（問題の種類＊）→ 問題（四択は選択肢も）→ 3秒の間 → 正解と解説。
+// ＊アプリ内の「🏷️ 問題の種類を先に言う」と同じ questionKindText()（2026-12-15・常に付ける。設定なし）。
 import fs from 'node:fs';
 import { homophoneNotesFor, appendHomophoneNotes } from '../../src/lib/homophoneNotes.js';
 import { HOMOPHONE_WORDS } from '../../src/data/homophoneNotes.js';
-import { buildReadingDict, toSpeechText, termsWithReading } from '../../src/lib/speechText.js';
+import { buildReadingDict, toSpeechText, termsWithReading, questionKindText } from '../../src/lib/speechText.js';
 import { SPEECH_READINGS, HOMOPHONE_KANJI_HINTS } from '../../src/data/speechReadings.js';
 import { TERM_READINGS } from '../../src/lib/yomi.js';
 import { KEIKETSU_CARDS } from '../../src/data/keiketsuCards.js';
@@ -82,7 +83,10 @@ const items = list.map((q, i) => {
   const n = startNo + i;
   const notes = homophoneNotesFor(q, dict, HOMOPHONE_KANJI_HINTS);
   const ox = q.type === 'ox';
-  let body = `${ox ? 'まるばつ問題' : '問題'}。${q.question}`;
+  // 問題の種類を先に言う（アプリ内の「🏷️ 問題の種類を先に言う」と同じ判定。ここには設定が無いので常に付ける）。
+  // ox問題は questionKindText が必ず「正しいか誤りかを答える問題です。」を返すので、その時は「まるばつ問題」を重ねない。
+  const kindText = questionKindText(q);
+  let body = `${kindText}${ox && !kindText ? 'まるばつ問題' : '問題'}。${q.question}`;
   if (!/[。？?]$/.test(body)) body += '。';
   // 図のある問題は、図に書いてあることを言葉で添える（図に無いことは足さない＝アプリの図の説明と同じ）
   const fig = figureDescription(q);
