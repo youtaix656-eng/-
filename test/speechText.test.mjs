@@ -73,7 +73,8 @@ test('問題の種類はっきり分かる時だけ言う', () => {
   assert.match(questionKindText({ question: '誤っているのはどれか。' }), /誤っている/);
   assert.match(questionKindText({ question: '少海の部位はどれか。' }), /場所/);
   assert.match(questionKindText({ question: '頸椎は何個か。' }), /数字/);
-  assert.equal(questionKindText({ question: '正しいのはどれか。' }), '');
+  assert.match(questionKindText({ question: '正しいのはどれか。' }), /正しいもの/);
+  assert.equal(questionKindText({ question: '経穴はどれか。' }), '');
   assert.match(questionKindText({ question: 'x', type: 'ox' }), /正しいか誤りか/);
 });
 

@@ -265,6 +265,7 @@ export function questionKindText(q) {
   if (q.type === 'ox') return '正しいか誤りかを答える問題です。';
   const parts = [];
   if (/誤っている|誤り|適切でない|正しくない|該当しない|含まれない|ないのは/.test(s)) parts.push('誤っているもの、当てはまらないものを選ぶ問題です。');
+  else if (/正しいの|正しいもの|適切な(の|もの)/.test(s)) parts.push('正しいものを選ぶ問題です。');
   else if (/組合せ|組み合わせ/.test(s)) parts.push('組み合わせを選ぶ問題です。');
   if (/部位|位置|どこ|取穴|存在する|ある経穴|に位置/.test(s)) parts.push('場所を思い浮かべる問題です。');
   else if (/何個|何本|何対|何歳|何日|何年|何寸|何％|何%|いくつ|何回|何倍|数値|割合|何人/.test(s)) parts.push('数字の問題です。');
