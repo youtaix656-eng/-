@@ -29,6 +29,14 @@ test('週の問題はすべて実在し、重複が無く、1週200問以内・�
   assert.equal(seen.size, plan.total);
 });
 
+test('fileStem（音声ファイル名の頭）はGitHubのリリース添付ファイル名の制約（英数字と @ - _ + のみ）に収まる', () => {
+  // GitHubはこれ以外の文字（漢字など）を「.」に変換してしまうため、2026-12-16にfileStemを分けた（CLAUDE.md参照）。
+  for (const w of plan.weeks) {
+    assert.ok(/^[\w@+-]+$/.test(w.fileStem), `${w.week}: ${w.fileStem}`);
+    assert.ok(w.fileStem.startsWith(`${w.week}_`), w.fileStem);
+  }
+});
+
 test('作成済み・除外以外の全問題が、どこかの週に入っている（足したら --append で週を足す）', () => {
   const inPlan = new Set(plan.weeks.flatMap((w) => w.ids));
   const missing = [...all.values()].filter((q) => !plan.done.includes(q.subject) && !plan.excluded.includes(q.subject) && !inPlan.has(q.id));

@@ -29,6 +29,13 @@ const ORDER = ['衛生学・公衆衛生学', '臨床医学総論', '東洋医�
 const SHORT = { '衛生学・公衆衛生学': '衛生学', '臨床医学総論': '臨床医学総論', '東洋医学臨床論': '東洋医学臨床論',
   '経絡経穴概論': '経絡経穴概論', 'はり理論': 'はり理論', '臨床医学各論': '臨床医学各論', '東洋医学概論': '東洋医学概論',
   '解剖学': '解剖学', '病理学概論': '病理学概論', 'リハビリテーション医学': 'リハビリ', '生理学': '生理学' };
+// GitHubのリリース添付ファイル名（ダウンロードされる実際のmp3名）は英数字と「@ - _ +」しか使えず、
+// 漢字・ひらがなは強制的に「.」に変換されてしまう（2026-12-16・ユーザーと確認済み）。
+// そのため実ファイル名の科目部分だけローマ字にする（Releaseのタイトル・タグ・notes.mdは従来どおり漢字のまま）。
+const ROMAJI = { '医療概論': 'iryo-gairon', '衛生学・公衆衛生学': 'eisei-koshu', '関係法規': 'kankei-hoki',
+  '解剖学': 'kaibogaku', '生理学': 'seirigaku', '病理学概論': 'byori-gairon', '臨床医学総論': 'rinsho-soron',
+  '臨床医学各論': 'rinsho-kakuron', 'リハビリテーション医学': 'rehabili', '東洋医学概論': 'toyo-gairon',
+  '経絡経穴概論': 'keiraku-keiketsu', '東洋医学臨床論': 'toyo-rinsho', 'はり理論': 'hari-riron', 'きゅう理論': 'kyu-riron' };
 const PER_WEEK = 200;
 
 // 全科目そろっているかを先に確かめる（漏れ・知らない科目があれば止める）
@@ -56,12 +63,14 @@ for (let k = 0; k * PER_WEEK < stream.length; k++) {
     else ranges.push({ subject: it.subject, from: it.no, to: it.no, total: bySubject(it.subject).length });
   }
   const label = ranges.map((r) => SHORT[r.subject]).join('と');
+  const romajiLabel = ranges.map((r) => ROMAJI[r.subject] || r.subject).join('+');
   const week = `W${pad(w + 1)}`;
   weeks.push({
     week,
     from: `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`,
     to: `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}`,
     name: `${week}_${md(start)}-${md(end)}_${label}${part.length}`,
+    fileStem: `${week}_${md(start)}-${md(end)}_${romajiLabel}`,
     count: part.length,
     ranges,
     ids: part.map((x) => x.id),

@@ -244,7 +244,8 @@
     "rinsho-88",
     "rinsho-89",
     "rinsho-90"
-   ]
+   ],
+   "fileStem": "W01_1221-1227_eisei-koshu+rinsho-soron"
   },
   {
    "week": "W02",
@@ -467,7 +468,8 @@
     "tk-dermatome-benpi-1",
     "tk-dermatome-benpi-1a",
     "tk-daichou-jitsunetsu-1"
-   ]
+   ],
+   "fileStem": "W02_1228-0103_rinsho-soron+toyo-rinsho"
   },
   {
    "week": "W03",
@@ -684,7 +686,8 @@
     "tk-rijoukin-freiberg-1b",
     "tk-rijoukin-pace-1",
     "tk-rijoukin-pace-1a"
-   ]
+   ],
+   "fileStem": "W03_0104-0110_toyo-rinsho"
   },
   {
    "week": "W04",
@@ -901,7 +904,8 @@
     "tk-suieikata-impinge-1",
     "tk-suieikata-impinge-1a",
     "tk-suieikata-impinge-1b"
-   ]
+   ],
+   "fileStem": "W04_0111-0117_toyo-rinsho"
   },
   {
    "week": "W05",
@@ -1124,7 +1128,8 @@
     "kk-boketsu-a25b",
     "kk-hachie-a26",
     "kk-hachie-a26b"
-   ]
+   ],
+   "fileStem": "W05_0118-0124_toyo-rinsho+keiraku-keiketsu"
   },
   {
    "week": "W06",
@@ -1347,7 +1352,8 @@
     "hr-hinnai-2b",
     "hr-kyutou-1",
     "hr-kyutou-1a"
-   ]
+   ],
+   "fileStem": "W06_0125-0131_keiraku-keiketsu+hari-riron"
   },
   {
    "week": "W07",
@@ -1564,7 +1570,8 @@
     "hr-ketsuryu-3b",
     "hr-ketsuryu-4",
     "hr-ketsuryu-5"
-   ]
+   ],
+   "fileStem": "W07_0201-0207_hari-riron"
   },
   {
    "week": "W08",
@@ -1787,7 +1794,8 @@
     "rk-kok-a5b",
     "rk-kok-a5c",
     "rk-kok-a6"
-   ]
+   ],
+   "fileStem": "W08_0208-0214_hari-riron+rinsho-kakuron"
   },
   {
    "week": "W09",
@@ -2004,7 +2012,8 @@
     "rk-ket-a2",
     "rk-ket-a2b",
     "rk-ket-a3"
-   ]
+   ],
+   "fileStem": "W09_0215-0221_rinsho-kakuron"
   },
   {
    "week": "W10",
@@ -2227,7 +2236,8 @@
     "ty-shin-e14",
     "ty-shin-e15",
     "ty-shin-e16"
-   ]
+   ],
+   "fileStem": "W10_0222-0228_rinsho-kakuron+toyo-gairon"
   },
   {
    "week": "W11",
@@ -2450,7 +2460,8 @@
     "anat-46",
     "anat-47",
     "anat-48"
-   ]
+   ],
+   "fileStem": "W11_0301-0307_toyo-gairon+kaibogaku"
   },
   {
    "week": "W12",
@@ -2673,7 +2684,8 @@
     "byo-fushu-2",
     "byo-fushu-2a",
     "byo-fushu-2b"
-   ]
+   ],
+   "fileStem": "W12_0308-0314_kaibogaku+byori-gairon"
   },
   {
    "week": "W13",
@@ -2896,7 +2908,8 @@
     "rh-undo-d4",
     "rh-undo-d4b",
     "rh-undo-d5"
-   ]
+   ],
+   "fileStem": "W13_0315-0321_byori-gairon+rehabili"
   },
   {
    "week": "W14",
@@ -3119,7 +3132,8 @@
     "seiri-61",
     "seiri-62",
     "seiri-63"
-   ]
+   ],
+   "fileStem": "W14_0322-0328_rehabili+seirigaku"
   },
   {
    "week": "W15",
@@ -3336,7 +3350,8 @@
     "seiri-ox-134",
     "seiri-ox-135",
     "seiri-ox-136"
-   ]
+   ],
+   "fileStem": "W15_0329-0404_seirigaku"
   },
   {
    "week": "W16",
@@ -3553,7 +3568,8 @@
     "seiri-ox-334",
     "seiri-ox-335",
     "seiri-ox-336"
-   ]
+   ],
+   "fileStem": "W16_0405-0411_seirigaku"
   },
   {
    "week": "W17",
@@ -3770,7 +3786,8 @@
     "seiri-ox-534",
     "seiri-ox-535",
     "seiri-ox-536"
-   ]
+   ],
+   "fileStem": "W17_0412-0418_seirigaku"
   },
   {
    "week": "W18",
@@ -3987,7 +4004,8 @@
     "seiri-ox-734",
     "seiri-ox-735",
     "seiri-ox-736"
-   ]
+   ],
+   "fileStem": "W18_0419-0425_seirigaku"
   },
   {
    "week": "W19",
@@ -4204,7 +4222,8 @@
     "seiri-ox-934",
     "seiri-ox-935",
     "seiri-ox-936"
-   ]
+   ],
+   "fileStem": "W19_0426-0502_seirigaku"
   },
   {
    "week": "W20",
@@ -4421,7 +4440,8 @@
     "seiri-ox-1134",
     "seiri-ox-1135",
     "seiri-ox-1136"
-   ]
+   ],
+   "fileStem": "W20_0503-0509_seirigaku"
   },
   {
    "week": "W21",
@@ -4638,7 +4658,8 @@
     "seiri-ox-1334",
     "seiri-ox-1335",
     "seiri-ox-1336"
-   ]
+   ],
+   "fileStem": "W21_0510-0516_seirigaku"
   },
   {
    "week": "W22",
@@ -4855,7 +4876,8 @@
     "seiri-ox-1534",
     "seiri-ox-1535",
     "seiri-ox-1536"
-   ]
+   ],
+   "fileStem": "W22_0517-0523_seirigaku"
   },
   {
    "week": "W23",
@@ -4934,7 +4956,8 @@
     "seiri-ox-1596",
     "seiri-ox-1597",
     "seiri-ox-1598"
-   ]
+   ],
+   "fileStem": "W23_0524-0530_seirigaku"
   }
  ]
 }

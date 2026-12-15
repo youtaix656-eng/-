@@ -46,9 +46,9 @@ jobs:
         id: wk
         run: |
           if [ -n "${{ inputs.week }}" ]; then
-            node -e "const p=require('./scripts/audio/weeklyPlan.json');const k=process.argv[1].toUpperCase().replace(/^W?(\\d+)$/,(_,n)=>'W'+String(n).padStart(2,'0'));const w=p.weeks.find(x=>x.week===k);if(!w){console.error('no week '+k);process.exit(1)}console.log('name='+w.name);console.log('count='+w.count);console.log('per_file=200');console.log('from=1')" "${{ inputs.week }}" >> "$GITHUB_OUTPUT"
+            node -e "const p=require('./scripts/audio/weeklyPlan.json');const k=process.argv[1].toUpperCase().replace(/^W?(\\d+)$/,(_,n)=>'W'+String(n).padStart(2,'0'));const w=p.weeks.find(x=>x.week===k);if(!w){console.error('no week '+k);process.exit(1)}console.log('name='+w.name);console.log('filestem='+w.fileStem);console.log('count='+w.count);console.log('per_file=200');console.log('from=1')" "${{ inputs.week }}" >> "$GITHUB_OUTPUT"
           else
-            { echo "name=${{ inputs.name }}"; echo "count=${{ inputs.count }}"; echo "per_file=${{ inputs.per_file }}"; echo "from=${{ inputs.from }}"; } >> "$GITHUB_OUTPUT"
+            { echo "name=${{ inputs.name }}"; echo "filestem=${{ inputs.name }}"; echo "count=${{ inputs.count }}"; echo "per_file=${{ inputs.per_file }}"; echo "from=${{ inputs.from }}"; } >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
       - name: Make text
@@ -56,7 +56,7 @@ jobs:
           mkdir -p out
           node scripts/audio/make-text.mjs out/text.json --prefix "${{ inputs.prefix }}" --subject "${{ inputs.subject }}" --from "${{ inputs.from }}" --count "${{ inputs.count }}" --random "${{ inputs.random }}" --ids "${{ inputs.ids }}" --week "${{ inputs.week }}"
       - name: Synthesize
-        run: python3 -I scripts/audio/voicevox.py out/text.json out/mp3 --name "${{ steps.wk.outputs.name }}" --per-file "${{ steps.wk.outputs.per_file }}" --speaker "${{ inputs.speaker }}" --repeat "${{ inputs.repeat }}" --block "${{ inputs.block }}"
+        run: python3 -I scripts/audio/voicevox.py out/text.json out/mp3 --name "${{ steps.wk.outputs.filestem }}" --per-file "${{ steps.wk.outputs.per_file }}" --speaker "${{ inputs.speaker }}" --repeat "${{ inputs.repeat }}" --block "${{ inputs.block }}"
       - name: Publish to Releases
         env:
           GH_TOKEN: ${{ github.token }}
