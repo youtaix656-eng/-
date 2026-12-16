@@ -30,6 +30,14 @@ test('W5作成時に見つけた「末端穴」の誤読（郄穴・兪穴など
   assert.equal(toSpeechText('経脈の末端穴から2番目にある', dict), '経脈のまったんけつから2番目にある');
 });
 
+test('第10回：W6作成時に見つけた穴の誤読（主治穴・七穴・合土穴・八会穴）', () => {
+  const dict = buildReadingDict({ common: SPEECH_READINGS });
+  assert.equal(toSpeechText('督脈の主治穴の部位', dict), '督脈のしゅじけつの部位');
+  assert.equal(toSpeechText('ちゅうふう七穴はどれか', dict), 'ちゅうふうななけつはどれか');
+  assert.equal(toSpeechText('足の陽明経の合土穴で', dict), '足の陽明経のごうどけつで');
+  assert.equal(toSpeechText('八総穴・八会穴・中風七穴・五要穴', dict), 'はちそうけつ・はちえけつ・ちゅうふうななけつ・ごようけつ');
+});
+
 test('直しの一覧に同じ言葉が2回無い・読みはひらがな', () => {
   const seen = new Set();
   for (const [k, r] of KUN_FIX_WORDS) {
