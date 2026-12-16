@@ -25,6 +25,11 @@ test('長い言葉の頭の経穴名で読みが崩れない', () => {
   assert.equal(toSpeechText('加水分解酵素', dict), 'かすいぶんかい酵素');
 });
 
+test('W5作成時に見つけた「末端穴」の誤読（郄穴・兪穴などと同じ「穴＝けつ」、画面上はこちら、アプリ内音声・ダウンロード音声の両方に効く）', () => {
+  const dict = buildReadingDict({ common: SPEECH_READINGS });
+  assert.equal(toSpeechText('経脈の末端穴から2番目にある', dict), '経脈のまったんけつから2番目にある');
+});
+
 test('直しの一覧に同じ言葉が2回無い・読みはひらがな', () => {
   const seen = new Set();
   for (const [k, r] of KUN_FIX_WORDS) {
