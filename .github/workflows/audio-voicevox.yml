@@ -58,6 +58,8 @@ jobs:
       - name: Synthesize
         run: python3 -I scripts/audio/voicevox.py out/text.json out/mp3 --name "${{ steps.wk.outputs.filestem }}" --per-file "${{ steps.wk.outputs.per_file }}" --speaker "${{ inputs.speaker }}" --repeat "${{ inputs.repeat }}" --block "${{ inputs.block }}"
       - name: Publish to Releases
+        id: publish
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -71,3 +73,17 @@ jobs:
             echo "各問題の始まる時刻（かたまりでくり返す時は2回目の時刻も）と正解は _index.txt に入っています。"
           } > notes.md
           gh release create "$TAG" out/mp3/* --target "${{ github.sha }}" --title "音声 ${{ steps.wk.outputs.name }} ${{ steps.wk.outputs.from }}〜（${{ steps.wk.outputs.count }}問・VOICEVOX）" --notes-file notes.md
+      # Releaseの作成に失敗しても（例：権限エラー）、せっかく作った音声を消さずに
+      # Actionsのアーティファクトとして残す（合成をやり直さずに済むようにする保険）。
+      - name: Upload as artifact (Releaseに失敗した時の保険)
+        if: steps.publish.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-${{ steps.wk.outputs.name }}-${{ github.run_number }}
+          path: out/mp3/*
+          retention-days: 14
+      - name: Releaseの失敗をジョブ失敗として扱う
+        if: steps.publish.outcome == 'failure'
+        run: |
+          echo "::error::Publish to Releases に失敗しました。音声データは Actions のアーティファクト（このRunのページ）として保存しています。"
+          exit 1

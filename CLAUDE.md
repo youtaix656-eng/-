@@ -7297,3 +7297,17 @@ rinkakuQuestions.js（臨床医学各論）の片麻痺・利き手交換の問�
 - **全範囲計画の終わりは W23＝2027-05-24〜05-30 で、試験（2月末）より後**。2月末までに作れるのは W10（〜2/28）まで＝約2,000問で、
   W11〜W23（臨床医学各論の後半・東洋医学概論・解剖学・病理学概論・リハビリテーション医学・生理学、約2,460問）は試験までに回らない。
   **週の割り振りをどうするか（1週400問にする・科目を絞る等）はユーザーの判断待ちで、`weeklyPlan.json` は変えていない。**
+
+## 音声ワークフロー：Release公開失敗時の保険を追加（2026-12-17）
+W08作成中、音声合成（Synthesize、約40分）は成功したのに最後の「Publish to Releases」が
+`HTTP 403: Resource not accessible by integration` で2回連続失敗（再実行でも同じ箇所で同じ
+エラー）。`permissions: contents: write` は設定済みでW01〜W07では問題なかったため、
+リポジトリ側のActions設定（Settings → Actions → General → Workflow permissions）が
+変わった可能性が高いが、Claude Code側からはこの設定を確認・変更できない（APIがプロキシで
+ブロックされる）。**ユーザー側でその設定を確認してもらう必要がある**。
+再発時に毎回40分の音声合成が無駄にならないよう、`.github/workflows/audio-voicevox.yml`の
+Publish to Releasesステップに`continue-on-error: true`を付け、失敗時は
+`actions/upload-artifact@v4`で`out/mp3/*`を14日間保存するフォールバックを追加した
+（ジョブ自体は最終的に失敗扱いにする`exit 1`を残し、気づかず放置されないようにしている）。
+次に同じ403が出た場合は、Releaseの代わりにそのRunのページの「Artifacts」から
+ダウンロードできる。
