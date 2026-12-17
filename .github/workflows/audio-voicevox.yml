@@ -12,7 +12,7 @@ on:
       subject: { description: '科目名（空なら科目で絞らない）', default: '' }
       from: { description: '何問目から', default: '1' }
       count: { description: '何問', default: '300' }
-      per_file: { description: '1つのファイルに入れる問題数（既定40＝20問×2回で約21分＝休憩1回分。音声学習計画α）', default: '40' }
+      per_file: { description: '1つのファイルに入れる問題数（既定20＝20問×2回で約20〜27分＝休憩1回分。実測。音声学習計画α）', default: '20' }
       speaker: { description: 'VOICEVOX の話者id', default: '2' }
       name: { description: 'ファイル名の頭', default: 'seiri_ox' }
       random: { description: 'ランダムに選ぶ問題数（0なら from/count の順番どおり）', default: '0' }
