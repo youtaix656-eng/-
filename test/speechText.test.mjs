@@ -166,3 +166,21 @@ test('読み上げと辞書の突き合わせ（2026-11-29）：鍼・灸・穴�
   // 後ろに付いても読みが変わらない1文字に入れていないもの（節）は、今までどおり置き換えない
   assert.equal(applyReadingDict('膝関節', buildReadingDict({ common: { 膝関: 'しつかん' } })), '膝関節');
 });
+
+test('第14回：W11作成前の読みチェックで見つけた言葉（五要穴の略称・解剖学の言葉）', () => {
+  const d = buildReadingDict({ cards: KEIKETSU_CARDS, termReadings: TERM_READINGS, common: SPEECH_READINGS });
+  // 「合水穴」「経火穴」等の頭が省かれ、本文に「水穴」「火穴」単独で出ている箇所
+  assert.equal(
+    applyReadingDict('脾（土）は火穴を選ぶ。曲泉は木経の水穴で誤り', d),
+    '脾（土）はかけつを選ぶ。きょくせんは木経のすいけつで誤り'
+  );
+  assert.equal(applyReadingDict('自経（水経）の母穴（金穴）である復溜', d), '自経（水経）のぼけつ（きんけつ）であるふくりゅう');
+  assert.equal(applyReadingDict('小腸経の兪木穴', d), 'しょうちょうけいのゆもくけつ');
+  // 解剖学の言葉（W11で初めて解剖学の分量が増え、新しく見つかったもの）
+  assert.equal(applyReadingDict('深背筋について正しいのはどれか', d), 'しんはいきんについて正しいのはどれか');
+  assert.equal(applyReadingDict('腹直筋は肋神経で支配される', d), '腹直筋はろくしんけいで支配される');
+  assert.equal(applyReadingDict('胸鎖乳突筋の鎖骨頭が前縁をつくる', d), 'きょうさにゅうとつきんのさこつとうが前縁をつくる');
+  // 「〜様」は「さま」ではなく「よう」
+  assert.equal(applyReadingDict('顔面麻痺様の症状もある', d), 'がんめんまひようの症状もある');
+  assert.equal(applyReadingDict('胸中の灼熱様の痛み', d), '胸中のしゃくねつようの痛み');
+});
