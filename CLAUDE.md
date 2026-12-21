@@ -7401,3 +7401,9 @@ W14はリハビリテーション医学の後半＋生理学の最初（W15〜W2
   `scripts/check-bundle-size.mjs`の予算を904→912KBへ引き上げ（動的import化後の実測904KBに対し
   余裕を持たせた値）。
 `node --test` 2838件・build・validate・サイズ通過。
+
+### 追記（2026-12-22・ユーザー依頼「W02以降の模試にW数字1221月〜1225金まで のようなタイトルも全てつけて」）
+`make-weekly-mock-data.mjs`に`dateLabel`（例：`1228月〜0103日`＝from/toの月日＋実際の曜日）を追加し、
+各週のタイトルに組み込んだ（`W02模試　1228月〜0103日（臨床医学総論と東洋医学臨床論）`）。
+週一覧のカードにも日付ラベルを表示。`test/weeklyMockPlan.test.mjs`にdateLabelの曜日が
+実際の日付と一致するかの機械チェックを追加。`node --test` 2839件・build・validate・サイズ通過。

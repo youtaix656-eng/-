@@ -28,6 +28,19 @@ test('週模試はW02〜W23（W01を含まない）で、週ごとの問題idが
   });
 });
 
+test('dateLabel（例：1228月〜0103日）がfrom/toの実際の曜日と一致し、titleに含まれる', () => {
+  const WD = ['日', '月', '火', '水', '木', '金', '土'];
+  const expected = plan.weeks.filter((w) => Number(w.week.slice(1)) >= 2);
+  expected.forEach((w, i) => {
+    const got = WEEKLY_MOCK_PLAN[i];
+    const from = new Date(`${w.from}T00:00:00+09:00`);
+    const to = new Date(`${w.to}T00:00:00+09:00`);
+    const label = `${w.from.slice(5).replace('-', '')}${WD[from.getDay()]}〜${w.to.slice(5).replace('-', '')}${WD[to.getDay()]}`;
+    assert.equal(got.dateLabel, label, w.week);
+    assert.ok(got.title.includes(got.dateLabel), got.title);
+  });
+});
+
 test('週模試の問題idはすべて実在し、重複が無い', () => {
   for (const w of WEEKLY_MOCK_PLAN) {
     const seen = new Set();

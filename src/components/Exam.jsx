@@ -1022,7 +1022,8 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
                 onClick={() => setWeeklyPick(w)}
               >
                 <div style={{ fontWeight: 700 }}>{w.week}模試</div>
-                <div className="inline-note" style={{ marginTop: 4 }}>{w.subjects.join('・')}</div>
+                <div className="inline-note" style={{ marginTop: 4 }}>{w.dateLabel}</div>
+                <div className="inline-note">{w.subjects.join('・')}</div>
                 <div className="inline-note">{w.count}問</div>
               </button>
             ))}
