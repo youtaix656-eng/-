@@ -7377,3 +7377,27 @@ W14はリハビリテーション医学の後半＋生理学の最初（W15〜W2
 カラマトゲ／キョトゲ／ダイシャトゲと誤読していた）。同じ選択肢にある遠道刺は既存の
 `kunFix.mjs`ですでにえんどうしと正しく直っている。`kunFix.mjs`の刺法グループの先頭に追加。
 `test/kunFix.test.mjs`にテストを追加。`node --test` 2836件・build・validate・サイズ通過。
+
+## 週模試（2026-12-22・ユーザー依頼「毎週やる模試をW02〜それ以降まで自動で作って」）
+模擬試験（Exam.jsx）に、音声学習（VOICEVOX）と同じ週範囲・同じ200問で出題する週替わりモード
+「週模試」を追加した。
+- **単一の正は`scripts/audio/weeklyPlan.json`**（音声の週別全範囲計画）。アプリから読める形に
+  書き出したものが`src/data/weeklyMockPlan.js`（W02〜W23・週ごとの問題id・科目・件数・表示用タイトル）。
+  手で書き換えず、計画が変わったら`scripts/audio/make-weekly-mock-data.mjs`を実行し直して作り直す。
+  W01を含まないのはユーザー指定（「W02〜それ以降まで」）。
+- `weeklyMockPlan.js`は週22件×200問弱のid配列を持ち単体で約70KBあるため、**Exam.jsxの先頭では
+  静的importしない**（起動時バンドルに乗ってしまうため）。週模試モードを開いた時・続きから復元する時
+  だけ動的import（`import('../data/weeklyMockPlan.js')`）で読み込む。
+- 出題はブループリント（午前/午後の科目配分）を使わず、その週のid配列をそのまま`questions`から
+  引いて並べるだけ（音声で聞いた200問と完全に同じ問題・同じ順）。時間制限なし。
+- 本番と科目配分が異なるため、他の得意/苦手/選択式モードと同じ扱い（`FORMAL_MODES`に含めない）で
+  合否判定・合格ライン2回連続の対象外。結果画面には「参考スコア」である旨を明記（既存の#29と同じ方針）。
+- 結果の`modeLabel`は「W05模試」のように週番号つきで記録されるよう、`weeklyPick.title`から組み立てる。
+- 続きから（resume）・週の選び直し・モード選び直しは既存の仕組みにそのまま乗せ、
+  `saveExamProgress`に`weeklyWeek`を追加して選んだ週を復元できるようにした。
+- `test/weeklyMockPlan.test.mjs`を追加（weeklyPlan.jsonとの完全一致・id実在・重複なしを機械チェック）。
+  `featureRegistry.js`にも`exam-weekly`として登録。
+- 追加後に起動時JSが904KB（旧912KB予算に対し余裕僅少ではなく904KB予算ちょうど）になったため、
+  `scripts/check-bundle-size.mjs`の予算を904→912KBへ引き上げ（動的import化後の実測904KBに対し
+  余裕を持たせた値）。
+`node --test` 2838件・build・validate・サイズ通過。

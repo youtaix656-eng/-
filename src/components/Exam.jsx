@@ -41,6 +41,7 @@ const MODES = [
   { id: 'strong', label: '得意な問題', emoji: '💪', desc: '得意なジャンル・キーワードを中心に最大90問' },
   { id: 'weak', label: '苦手な問題', emoji: '🎯', desc: '苦手なジャンル・キーワードを中心に最大90問' },
   { id: 'pick', label: '選択式', emoji: '🔍', desc: '科目・ジャンル・キーワードを選んで最大90問' },
+  { id: 'weekly', label: '週模試', emoji: '🗓️', desc: '音声データと同じ200問で、毎週の模試ができます（W02〜W23）' },
 ];
 // 結果画面の「誤答だけ・この科目だけもう一度」。元のモード（午前など）として記録すると、
 // 合格ライン2回連続・記録グラフ・合否予測に混ざるので、別のモードとして扱う。
@@ -83,6 +84,18 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
   // #21：午前+午後 通しモード（'full'）。午前が終わったら休憩をはさみ、午後は別途組み立てて続行する。
   const [fullPhase, setFullPhase] = useState(null); // 'full'モード中のみ 'am' | 'pm'
   const [amSnapshot, setAmSnapshot] = useState(null); // 'full'モードの午前終了時点の{order,answers,slowQuestions}
+
+  // 週模試（'weekly'）：音声データ（weeklyMockPlan.js）と同じ週範囲・同じ200問で出題する。選んだ週。
+  // weeklyMockPlan.js は週あたり200件の問題idを22週ぶん持ち（起動時JSの予算を圧迫するため）、
+  // 週模試モードを開いた時だけ動的importで読み込む（起動時には含めない）。
+  const [weeklyPick, setWeeklyPick] = useState(null);
+  const [weeklyPlanList, setWeeklyPlanList] = useState(null); // null=未読込、[]=読込中に失敗
+  useEffect(() => {
+    if (modeId !== 'weekly' || weeklyPlanList) return;
+    let alive = true;
+    import('../data/weeklyMockPlan.js').then((m) => { if (alive) setWeeklyPlanList(m.WEEKLY_MOCK_PLAN || []); });
+    return () => { alive = false; };
+  }, [modeId, weeklyPlanList]);
 
   // #11・#15・#17・#18：模試の出題履歴（直近の使い回しを避ける）
   const [examUsageLogState, setExamUsageLogState] = useState([]);
@@ -321,6 +334,9 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
       picked = buildPracticeExam(accuracyPool, PRACTICE_COUNT, { avoidIds: avoidIdsFor(modeId), questions, caseLink: store.casePairMap });
     } else if (modeId === 'pick') {
       picked = buildPracticeExam(pickPool, PRACTICE_COUNT, { avoidIds: avoidIdsFor(modeId), questions, caseLink: store.casePairMap });
+    } else if (modeId === 'weekly' && weeklyPick) {
+      const byId = new Map(questions.map((q) => [q.id, q]));
+      picked = weeklyPick.ids.map((id) => byId.get(id)).filter(Boolean);
     }
     if (!picked.length) return;
     // 保存してある途中経過は、新しい模試を始めると上書きされて消える
@@ -407,6 +423,14 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
     // #21：午前+午後 通しモードの続きから（午前分のスナップショットも一緒に復元する）
     setFullPhase(resume.fullPhase || null);
     setAmSnapshot(resume.amSnapshot || null);
+    if (resume.modeId === 'weekly' && resume.weeklyWeek) {
+      import('../data/weeklyMockPlan.js').then((m) => {
+        setWeeklyPlanList(m.WEEKLY_MOCK_PLAN || []);
+        setWeeklyPick(m.WEEKLY_MOCK_PLAN?.find((w) => w.week === resume.weeklyWeek) || null);
+      });
+    } else {
+      setWeeklyPick(null);
+    }
     setResume(null);
     setStage('running');
   };
@@ -440,6 +464,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
       presetLabel: MODE_BY_ID[modeId]?.label,
       fullPhase,
       amSnapshot,
+      weeklyWeek: modeId === 'weekly' ? weeklyPick?.week : undefined,
       pauseCount,
       pausedMs,
       // 問題ごとにかけた時間（開き直しても「時間を使いすぎた問題」が正しく出るように）
@@ -466,6 +491,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
     setPaused(false);
     setFullPhase(null);
     setAmSnapshot(null);
+    setWeeklyPick(null);
     setStage('select');
   };
 
@@ -584,7 +610,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
       const scorePct = combinedOrder.length > 0 ? Math.round((correctCount / combinedOrder.length) * 100) : 0;
       addExamResult?.({
         mode: modeId,
-        modeLabel: MODE_BY_ID[modeId]?.label,
+        modeLabel: modeId === 'weekly' && weeklyPick ? weeklyPick.title.replace(/（.*/, '') : MODE_BY_ID[modeId]?.label,
         count: combinedOrder.length,
         correct: correctCount,
         scorePct,
@@ -630,6 +656,7 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
                 setModeId(m.id);
                 setFullPhase(null);
                 setAmSnapshot(null);
+                setWeeklyPick(null);
                 setStage('setup');
               }}
             >
@@ -967,6 +994,68 @@ export default function Exam({ store, onNavigate, autoResume, onConsumeAutoResum
             onClick={startExam}
             disabled={pickPool.length === 0}
           >
+            試験を開始する
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ---- セットアップ：週模試（週を選ぶ一覧） ----
+  if (stage === 'setup' && modeId === 'weekly' && !weeklyPick) {
+    return (
+      <div className="view">
+        <button className="btn ghost sm" onClick={() => setStage('select')}>← モードを選び直す</button>
+        <h2 className="view-title">週模試</h2>
+        <p className="view-desc">
+          音声学習（VOICEVOX）と同じ週範囲・同じ200問で模試ができます。どの週も何度でも挑戦できます。
+        </p>
+        {!weeklyPlanList ? (
+          <p className="inline-note">読み込み中…</p>
+        ) : (
+          <div className="mode-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 10 }}>
+            {weeklyPlanList.map((w) => (
+              <button
+                key={w.week}
+                className="card tap"
+                style={{ textAlign: 'left', cursor: 'pointer', width: '100%' }}
+                onClick={() => setWeeklyPick(w)}
+              >
+                <div style={{ fontWeight: 700 }}>{w.week}模試</div>
+                <div className="inline-note" style={{ marginTop: 4 }}>{w.subjects.join('・')}</div>
+                <div className="inline-note">{w.count}問</div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ---- セットアップ：週模試（選んだ週の確認・開始） ----
+  if (stage === 'setup' && modeId === 'weekly' && weeklyPick) {
+    return (
+      <div className="view">
+        <button className="btn ghost sm" onClick={() => setWeeklyPick(null)}>← 週を選び直す</button>
+        <h2 className="view-title">{weeklyPick.title}</h2>
+        <p className="view-desc">
+          音声学習の{weeklyPick.week}と同じ{weeklyPick.count}問です。時間制限はありません。対象科目：{weeklyPick.subjects.join('・')}
+        </p>
+        <div className="card">
+          <div className="tiles" style={{ marginTop: 0 }}>
+            <div className="tile">
+              <div className="num">{weeklyPick.count}</div>
+              <div className="lbl">問題数</div>
+            </div>
+            <div className="tile">
+              <div className="num">なし</div>
+              <div className="lbl">制限時間</div>
+            </div>
+          </div>
+          <p className="inline-note">
+            ※ 本番とは科目配分が異なるため、合否の判定・本番形式の記録（合格ライン2回連続など）には入りません。参考スコアとして記録されます。
+          </p>
+          <button className="btn primary block lg" style={{ marginTop: 10 }} onClick={startExam}>
             試験を開始する
           </button>
         </div>
